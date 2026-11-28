@@ -1,0 +1,15 @@
+# homework_annotation
+
+每张一次性作业原图最多对应一条当前批注记录。`source_image_path` 必须来自 `homework_detail.image_paths`，原图引用不可被批改流程覆盖。
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `id` | UUID PK | 批注 ID |
+| `homework_id` | UUID FK | 一次性作业 ID，级联删除 |
+| `source_image_path` | TEXT | 学生原图路径；与 homework_id 唯一 |
+| `document_json` | JSONB | 当前完整批注文档；mark 使用归一化坐标并带稳定 `id`、`batchId` |
+| `edit_token` | UUID | 乐观并发令牌；每次成功保存随机更新，不表达次数 |
+| `updated_by` | UUID NULL | 最近保存教师 |
+| `created_at` / `updated_at` | TIMESTAMPTZ | 创建与更新时间 |
+
+学生原图仍由 `homework_detail.image_paths` 主责。服务不保存 Revision 列表、保存次数或批改渲染图路径。

@@ -1,0 +1,60 @@
+# Homework
+
+Homework 定义教师布置的学习任务，以及学生提交和教师评审这些任务的生命周期。
+
+## Language
+
+**Homework**:
+A learning task assigned by a Teacher to one Student. Historical assignments may group tasks for multiple students.
+_Avoid_: Submission、Mistake Item
+
+**Assignment Attachment**:
+An image or reference link supplied by the Teacher as part of a Normal Homework or Periodic Check-In assignment. It is independent of the Student's Submission and may contain multiple ordered items.
+_Avoid_: Submission Image、Annotation Document
+
+**Assignment Creator**:
+The Teacher who assigned the Homework and may edit it while managing its Student. Only this Teacher may delete it, and only before any Student Submission exists.
+_Avoid_: Reviewer、Any Managing Teacher
+
+**Assignment Time**:
+The latest successful Teacher assignment edit time, falling back to creation time
+for an unedited task. Student submissions, check-ins and reviews do not reassign
+the homework. The original creation time remains available for audit.
+
+**Submission**:
+Student 为完成 Homework 提交的学习成果或证明。
+_Avoid_: Homework、Upload Record
+
+**Assignment Instructions**:
+Teacher 在布置 Homework 时填写、供 Student 在任务详情中查看的详情及完成要求；适用于普通作业和周期性打卡。
+_Avoid_: Submission Comments、Review Comments
+
+**Review**:
+Teacher 对 Submission 给出的批阅结果和评语。Normal Homework 的批阅结果遵循布置时确定的 Grading Scheme，可以是正确率、分数或仅评语；已批阅结果可以再次更新。
+_Avoid_: Mistake Review、Storage Resolution
+
+**Grading Scheme**:
+Teacher 在布置 Normal Homework 时确定、且 Student 在提交前可见的批阅方式，包括 Percentage、Points 和 Comment Only。Points 同时定义该作业的满分。
+_Avoid_: Periodic Check-In Completion Rate、Review
+
+**Annotation Mark**:
+Teacher 在 Submission 原图上创建的一次可独立选择的勾画、笔迹或文字标记。
+_Avoid_: Rendered Review Image、Review Comment
+
+**Annotation Document**:
+一张 Submission 原图当前有效的完整批注状态，由可独立选择的 Annotation Mark 组成。保存会更新当前文档，不表示批阅次数，也不保留历史整版快照。
+_Avoid_: Annotation Revision、Rendered Review Image
+
+Annotation Document 的 `document_json` 是批注权威数据。前端显示时将其叠加到 Submission 原图；批改流程不持久化合成图片。
+
+**Periodic Check-In**:
+要求 Student 在一个时间窗口内重复提交的 Homework 类型。
+_Avoid_: Independent Check-In Task、Habit Context
+
+**Daily Submission**:
+Periodic Check-In 中某个 Student 在某一学习日的 Submission。
+_Avoid_: Homework Detail、Upload Record
+
+**Vocabulary Plan Homework**:
+历史上引用 Vocabulary Learning Plan 的作业类型，只为审计保留。背单词已作为独立日常任务持续进行；不再创建该类型，不进入作业查询、数量统计或分页（ADR-0024）。
+_Avoid_: Plan Progress、Check-In Statistics、Daily Submission
