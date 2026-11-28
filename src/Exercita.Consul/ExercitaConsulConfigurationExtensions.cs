@@ -15,7 +15,7 @@ public static class ExercitaConsulConfigurationExtensions
         var options = ExercitaConsulOptions.Bind(config);
         var prefixes = ExercitaConsulKvLoader.BuildPrefixes(options);
         StartupDiagnosticsFormatter.WriteBootstrap(
-            $"Consul KV load begin: Address={options.Host}:{options.Port}, Prefixes={StartupDiagnosticsFormatter.SummarizePrefixes(prefixes)}, TimeoutMs={options.TimeoutMs}, RetryCount={options.RetryCount}, Cache={options.EnableCache}, Token={StartupDiagnosticsFormatter.MaskSecret(options.Token)}");
+            $"Consul KV load begin: Address={options.Host}:{options.Port}, Prefixes={StartupDiagnosticsFormatter.SummarizePrefixes(prefixes)}, TimeoutMs={options.TimeoutMs}, RetryCount={options.RetryCount}, Cache={options.EnableCache}, Token={StartupDiagnosticsFormatter.SecretPresence(options.Token)}");
 
         if (!string.IsNullOrWhiteSpace(options.Token))
         {

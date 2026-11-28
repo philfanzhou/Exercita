@@ -5,26 +5,8 @@ public static class StartupDiagnosticsFormatter
     public static string SummarizePostgreSqlPool(int maximum, int minimum, int idleSeconds, int pruningSeconds, int timeoutSeconds, bool pooling) =>
         $"MaximumPoolSize={maximum}, MinimumPoolSize={minimum}, IdleLifetimeSeconds={idleSeconds}, PruningIntervalSeconds={pruningSeconds}, ConnectionTimeoutSeconds={timeoutSeconds}, Pooling={pooling}";
 
-    public static string MaskSecret(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return "<empty>";
-        }
-
-        var trimmed = value.Trim();
-        if (trimmed.Length <= 4)
-        {
-            return "****";
-        }
-
-        if (trimmed.Length <= 8)
-        {
-            return string.Concat(trimmed.AsSpan(0, 1), "***", trimmed.AsSpan(trimmed.Length - 1));
-        }
-
-        return string.Concat(trimmed.AsSpan(0, 4), "***", trimmed.AsSpan(trimmed.Length - 4));
-    }
+    public static string SecretPresence(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "<empty>" : "<configured>";
 
     public static string SummarizePrefixes(IEnumerable<string>? values)
     {
@@ -50,13 +32,6 @@ public static class StartupDiagnosticsFormatter
         }
 
         return error.Length <= 240 ? error : $"{error[..240]}...";
-    }
-
-    public static string SummarizePassword(string? password)
-    {
-        return string.IsNullOrWhiteSpace(password)
-            ? "<empty>"
-            : $"<masked:length={password.Length}>";
     }
 
     public static void WriteBootstrap(string message)

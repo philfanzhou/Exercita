@@ -71,7 +71,7 @@ app.Logger.LogInformation("Endpoints: HTTP={HttpPort}", httpPort);
 app.Logger.LogInformation(
     "Consul startup diagnostics: Address={Address}, Token={Token}, Source={Source}, KeyCount={KeyCount}, Prefixes={Prefixes}, LastError={LastError}",
     $"{consulOptions.Host}:{consulOptions.Port}",
-    StartupDiagnosticsFormatter.MaskSecret(consulOptions.Token),
+    StartupDiagnosticsFormatter.SecretPresence(consulOptions.Token),
     consulRuntimeState.Source,
     consulRuntimeState.KeyCount,
     StartupDiagnosticsFormatter.SummarizePrefixes(consulRuntimeState.LoadedPrefixes),
@@ -89,7 +89,7 @@ app.Logger.LogInformation(
     StartupDiagnosticsFormatter.SummarizeValue(builder.Configuration["PostgreSql:Host"]),
     StartupDiagnosticsFormatter.SummarizeValue(builder.Configuration["PostgreSql:Port"]),
     StartupDiagnosticsFormatter.SummarizeValue(builder.Configuration["PostgreSql:Username"]),
-    StartupDiagnosticsFormatter.SummarizePassword(builder.Configuration["PostgreSql:Password"]),
+    StartupDiagnosticsFormatter.SecretPresence(builder.Configuration["PostgreSql:Password"]),
     StartupDiagnosticsFormatter.SummarizeValue(builder.Configuration["Database:Name"]));
 
 using (var scope = app.Services.CreateScope())
