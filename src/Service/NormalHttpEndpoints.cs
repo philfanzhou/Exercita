@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -13,7 +10,7 @@ namespace Exercita.Service;
 /// HTTP endpoints for normal Homework operations, migrated from the retired gRPC surface.
 /// Business logic is delegated to HomeworkDomainService and responses use HomeworkHttpResponse.
 /// </summary>
-public static partial class NormalHttpEndpoints
+public static class NormalHttpEndpoints
 {
     public static void MapNormalHttpEndpoints(this WebApplication app)
     {
@@ -47,7 +44,6 @@ public static partial class NormalHttpEndpoints
         catch (HomeworkValidationException ex) { return AssignmentError(ex); }
     }
 
-    // POST /api/homework: create homework.
     private static async Task<IResult> CreateAsync(
         [FromBody] CreateHomeworkHttpRequest request,
         HomeworkDomainService service)
@@ -91,7 +87,6 @@ public static partial class NormalHttpEndpoints
         }
     }
 
-    // GET /api/homework/{id}: get homework details.
     private static async Task<IResult> GetAsync(
         Guid id,
         [FromQuery] string? studentId,
@@ -180,7 +175,6 @@ public static partial class NormalHttpEndpoints
         UpdatedAt = annotation.UpdatedAt
     };
 
-    // GET /api/homework: list homework.
     private static async Task<IResult> ListAsync(
         [FromQuery] string? studentId,
         [FromQuery] int? subject,
@@ -211,7 +205,7 @@ public static partial class NormalHttpEndpoints
                 createdFrom,
                 createdBefore);
 
-            var totalPages = normalizedSize > 0 ? (totalCount + normalizedSize - 1) / normalizedSize : 0;
+            var totalPages = (totalCount + normalizedSize - 1) / normalizedSize;
 
             return HomeworkHttpResponse.Ok(new
             {
@@ -226,7 +220,6 @@ public static partial class NormalHttpEndpoints
         }
     }
 
-    // PUT /api/homework/{id}: update homework.
     private static async Task<IResult> UpdateAsync(
         Guid id, [FromBody] UpdateHomeworkHttpRequest request,
         HomeworkDomainService service)
@@ -258,7 +251,6 @@ public static partial class NormalHttpEndpoints
         }
     }
 
-    // DELETE /api/homework/{id}: delete homework.
     private static async Task<IResult> DeleteAsync(
         Guid id, HomeworkDomainService service, [FromQuery] Guid? actorId = null)
     {
@@ -279,7 +271,6 @@ public static partial class NormalHttpEndpoints
         _ => HomeworkHttpResponse.BadRequest(ex.ErrorCode, ex.Message),
     };
 
-    // POST /api/homework/{id}/submit: submit homework.
     private static async Task<IResult> SubmitAsync(
         Guid id, [FromBody] SubmitHomeworkHttpRequest request,
         HomeworkDomainService service)
@@ -308,7 +299,6 @@ public static partial class NormalHttpEndpoints
         }
     }
 
-    // POST /api/homework/{id}/review: review homework.
     private static async Task<IResult> ReviewAsync(
         Guid id, [FromBody] ReviewHomeworkHttpRequest request,
         HomeworkDomainService service)
@@ -332,7 +322,6 @@ public static partial class NormalHttpEndpoints
         }
     }
 
-    // POST /api/homework/{id}/process-log: append a process log.
     private static async Task<IResult> LogProcessAsync(
         Guid id, [FromBody] LogHomeworkProcessHttpRequest request,
         HomeworkDomainService service)
@@ -349,7 +338,6 @@ public static partial class NormalHttpEndpoints
         return HomeworkHttpResponse.Ok();
     }
 
-    // GET /api/homework/{id}/process-history: get process history.
     private static async Task<IResult> GetHistoryAsync(
         Guid id, HomeworkDomainService service)
     {
@@ -400,124 +388,4 @@ public static partial class NormalHttpEndpoints
         var (paths, hasMore) = await service.GetImageReferencesAsync(normalizedPage, normalizedSize);
         return HomeworkHttpResponse.Ok(new { paths, page = normalizedPage, size = normalizedSize, hasMore });
     }
-}
-
-// ===== HTTP Request DTOs =====
-
-public class CreateHomeworkHttpRequest
-{
-    public Guid? Id { get; set; }
-    public List<HomeworkAttachmentModel>? Attachments { get; set; }
-    public string StudentId { get; set; } = string.Empty;
-    public string TeacherId { get; set; } = string.Empty;
-    public int Subject { get; set; }
-    public string? Title { get; set; }
-    public List<string>? ImagePaths { get; set; }
-    public string? AssignmentInstructions { get; set; }
-    public string? GradingType { get; set; }
-    public decimal? MaxScore { get; set; }
-    // Legacy request alias retained for compatibility.
-    public string? Comments { get; set; }
-    public DateTimeOffset? Deadline { get; set; }
-}
-
-public class UpdateHomeworkHttpRequest
-{
-    public Guid ActorId { get; set; }
-    public int? ExpectedVersion { get; set; }
-    public bool ClearDeadline { get; set; }
-    public int? PeriodDays { get; set; }
-    public DateOnly? StartDate { get; set; }
-    public List<HomeworkAttachmentModel>? Attachments { get; set; }
-    public string? Title { get; set; }
-    public int? Subject { get; set; }
-    public string? AssignmentInstructions { get; set; }
-    // Legacy request alias retained for compatibility.
-    public string? Comments { get; set; }
-    public DateTimeOffset? Deadline { get; set; }
-}
-
-public class SubmitHomeworkHttpRequest
-{
-    public string StudentId { get; set; } = string.Empty;
-    public List<string>? ImagePaths { get; set; }
-    public string? Comments { get; set; }
-}
-
-public class ReviewHomeworkHttpRequest
-{
-    public string ReviewerId { get; set; } = string.Empty;
-    public string? ReviewComments { get; set; }
-    public decimal? GradeValue { get; set; }
-    // Legacy request alias retained for 100-point integer clients.
-    public int? Score { get; set; }
-}
-
-public class SaveHomeworkAnnotationHttpRequest
-{
-    public string SourceImagePath { get; set; } = string.Empty;
-    public string DocumentJson { get; set; } = string.Empty;
-    public Guid TeacherId { get; set; }
-    public Guid? BaseEditToken { get; set; }
-}
-
-public class LogHomeworkProcessHttpRequest
-{
-    public string StudentId { get; set; } = string.Empty;
-    public ProcessAction Action { get; set; }
-    public string? Details { get; set; }
-}
-
-// ===== HTTP Response DTOs =====
-
-public class HomeworkViewResponse
-{
-    public List<HomeworkAttachmentModel> Attachments { get; set; } = new();
-    public int AssignmentVersion { get; set; }
-    public bool HasSubmissions { get; set; }
-    public int? PeriodDays { get; set; }
-    public DateOnly? StartDate { get; set; }
-    public Guid Id { get; set; }
-    public string StudentId { get; set; } = string.Empty;
-    public Guid? TeacherId { get; set; }
-    public int Subject { get; set; }
-    public string? Title { get; set; }
-    public int Status { get; set; }
-    public DateTimeOffset? Deadline { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset? AssignedAt { get; set; }
-    public DateTimeOffset? UpdatedAt { get; set; }
-    public string HomeworkType { get; set; } = "Normal";
-
-    /// <summary>Referenced vocabulary learning plan; only non-null for VocabularyPlan homework.</summary>
-    public Guid? PlanId { get; set; }
-
-    public string? AssignmentInstructions { get; set; }
-    public string? GradingType { get; set; }
-    public decimal? MaxScore { get; set; }
-    public HomeworkDetailViewResponse? Detail { get; set; }
-}
-
-public class HomeworkDetailViewResponse
-{
-    public List<string> ImagePaths { get; set; } = new();
-    public string? Comments { get; set; }
-    public string? AssignmentInstructions { get; set; }
-    public string? SubmissionComments { get; set; }
-    public DateTimeOffset? SubmittedAt { get; set; }
-    public int? Score { get; set; }
-    public decimal? GradeValue { get; set; }
-    public string? ReviewComments { get; set; }
-    public Guid? ReviewedBy { get; set; }
-    public DateTimeOffset? ReviewedAt { get; set; }
-    public List<HomeworkAnnotationViewResponse> Annotations { get; set; } = new();
-}
-
-public class HomeworkAnnotationViewResponse
-{
-    public Guid Id { get; set; }
-    public string SourceImagePath { get; set; } = string.Empty;
-    public Guid EditToken { get; set; }
-    public string DocumentJson { get; set; } = string.Empty;
-    public DateTimeOffset UpdatedAt { get; set; }
 }

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 using Exercita.Domain.Models;
 
 namespace Exercita.Domain.Repositories;

@@ -66,14 +66,7 @@ public sealed class ExercitaConsulCacheService : IDisposable
             var verify = File.ReadAllText(tmpPath);
             _ = JsonSerializer.Deserialize<Dictionary<string, string?>>(verify, JsonOptions);
 
-            if (File.Exists(_cacheFilePath))
-            {
-                File.Replace(tmpPath, _cacheFilePath, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(tmpPath, _cacheFilePath);
-            }
+            CommitFile(tmpPath, _cacheFilePath);
 
             var metadata = new CacheMetadata
             {
@@ -85,14 +78,7 @@ public sealed class ExercitaConsulCacheService : IDisposable
             var metaTmp = _metadataFilePath + ".tmp";
             File.WriteAllText(metaTmp, metaJson);
 
-            if (File.Exists(_metadataFilePath))
-            {
-                File.Replace(metaTmp, _metadataFilePath, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(metaTmp, _metadataFilePath);
-            }
+            CommitFile(metaTmp, _metadataFilePath);
 
             _logger?.LogDebug("Consul cache saved: {Count} keys at {Path}", data.Count, _cacheFilePath);
         }
@@ -100,6 +86,14 @@ public sealed class ExercitaConsulCacheService : IDisposable
         {
             _semaphore.Release();
         }
+    }
+
+    private static void CommitFile(string temporaryPath, string destination)
+    {
+        if (File.Exists(destination))
+            File.Replace(temporaryPath, destination, destinationBackupFileName: null);
+        else
+            File.Move(temporaryPath, destination);
     }
 
     public void Dispose()

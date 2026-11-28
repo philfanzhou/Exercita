@@ -1,6 +1,6 @@
 # 单元测试规范
 
-> 协议策略（ADR-003）：homework 为 **WebAPI-Only**。gRPC 已于 2026-07-12 下线，所有测试聚焦 HTTP 端点 + Domain 层。
+> 协议策略（ADR-003）：Exercita 为 **WebAPI-Only**。gRPC 已于 2026-07-12 下线，所有测试聚焦 HTTP 端点 + Domain 层。
 
 本文件描述 `Exercita` 服务的单元测试项目结构、覆盖范围与约定。
 

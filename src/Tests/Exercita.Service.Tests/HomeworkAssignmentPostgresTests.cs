@@ -13,7 +13,7 @@ namespace Exercita.Service.Tests;
 
 public sealed class HomeworkAssignmentPostgresTests
 {
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task Migration_PreservesOldHomeworkAndSubmissionImages_AndIsRepeatable()
     {
         await WithDatabase(async options =>
@@ -51,7 +51,7 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task SubmissionWinsRace_DeleteRollsBackAttachmentRemovalAndCleanupQueue()
     {
         await WithDatabase(async options =>
@@ -74,7 +74,7 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task DeletionWinsRace_StudentSubmissionCannotResurrectDeletedHomework()
     {
         await WithDatabase(async options =>
@@ -93,7 +93,7 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task DailySubmissionWinsRace_DeleteCannotRemoveCheckInTask()
     {
         await WithDatabase(async options =>
@@ -112,7 +112,7 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task ConcurrentCleaners_DeleteOnce_AndDoNotFailAfterTheOtherWorkerCommits()
     {
         await WithDatabase(async options =>
@@ -140,7 +140,7 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
-    [HomeworkPostgresFact]
+    [PostgresFact]
     public async Task CleanupAndLateAttachmentSave_SerializeAndRejectAlreadyCleanedImage()
     {
         await WithDatabase(async options =>
@@ -209,7 +209,7 @@ public sealed class HomeworkAssignmentPostgresTests
 
     private static async Task WithDatabase(Func<DbContextOptions<HomeworkDbContext>, Task> action)
     {
-        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(HomeworkPostgresFactAttribute.Variable))
+        var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(PostgresFactAttribute.Variable))
             { Database = "homework_attachments_" + Guid.NewGuid().ToString("N") };
         var options = new DbContextOptionsBuilder<HomeworkDbContext>().UseNpgsql(connection.ConnectionString).Options;
         await using var db = new HomeworkDbContext(options);

@@ -11,7 +11,6 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Configuration.AddExercitaConsulConfiguration(builder.Configuration);
 
-// ========== Serilog (Console + Grafana Loki) ==========
 builder.Configuration.AddExercitaLokiSink();
 builder.Host.UseExercitaSerilog("Ruoyu.Study.Homework");
 
@@ -53,20 +52,13 @@ builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<HomeworkDomainService>();
 
-// The BFF is the user authentication and authorization boundary. This internal service trusts
-// canonical identifiers injected into request bodies and queries and does not parse user JWTs.
-// The pipeline still calls UseAuthentication/UseAuthorization. AddStorageReferences used to
-// register the authentication and authorization services that make those calls valid; ADR-0030
-// step 4 removed it without a replacement, so the host crashed at startup (issue IKTMXN).
-// Register the (empty) services the same way the other Study hosts do; no scheme or policy is
-// added because this service parses no user JWTs.
+// The BFF authenticates users. Register the services required by the middleware below.
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
 
-
 var app = builder.Build();
 
-app.Logger.LogInformation("Homework Service starting");
+app.Logger.LogInformation("Exercita Service starting");
 app.Logger.LogInformation("Endpoints: HTTP={HttpPort}", httpPort);
 app.Logger.LogInformation(
     "Consul startup diagnostics: Address={Address}, Token={Token}, Source={Source}, KeyCount={KeyCount}, Prefixes={Prefixes}, LastError={LastError}",
@@ -106,6 +98,5 @@ app.MapNormalHttpEndpoints();
 app.MapPeriodicCheckInEndpoints();
 app.MapVocabularyPlanEndpoints();
 app.MapGet("/", () => "Homework WebAPI host is running.").AllowAnonymous();
-
 
 app.Run();

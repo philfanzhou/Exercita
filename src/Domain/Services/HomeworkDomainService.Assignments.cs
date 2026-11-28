@@ -18,7 +18,7 @@ public partial class HomeworkDomainService
     {
         if (id == Guid.Empty || actorId == Guid.Empty || !Guid.TryParse(studentId, out var student) || student == Guid.Empty)
             throw new HomeworkValidationException("HOMEWORK_INVALID_REQUEST", "Upload registration requires canonical IDs");
-        var homework = await _homeworkRepository.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id);
         if (homework != null)
         {
             EnsureAssignmentOwner(homework, actorId);
@@ -26,7 +26,7 @@ public partial class HomeworkDomainService
                 throw new HomeworkValidationException("HOMEWORK_INVALID_STUDENT_ID", "Student does not own this assignment");
         }
         var target = homework ?? new HomeworkModel { Id = id, StudentId = student.ToString(), TeacherId = actorId };
-        var attachments = ValidateAssignmentAttachments(target, paths.Select(path =>
+        var attachments = ValidateAttachments(target, paths.Select(path =>
             new HomeworkAttachmentModel { Kind = "image", ImagePath = path }).ToList());
         await AttachmentRepository.RegisterUploadsAsync(id, target.StudentId, attachments.Select(a => a.ImagePath!).ToList());
         await _unitOfWork.SaveChangesAsync();
@@ -35,13 +35,13 @@ public partial class HomeworkDomainService
     public async Task<bool> HasSubmissionsAsync(HomeworkModel homework)
     {
         if (homework.Status != (int)HomeworkStatus.Pending) return true;
-        var detail = await _homeworkDetailRepository.GetByHomeworkIdAsync(homework.Id);
+        var detail = await _details.GetByHomeworkIdAsync(homework.Id);
         if (detail != null && (detail.SubmittedAt.HasValue || detail.ReviewedAt.HasValue
             || detail.ReviewedBy.HasValue || detail.Score.HasValue || detail.GradeValue.HasValue
             || !string.IsNullOrWhiteSpace(detail.ReviewComments)
             || detail.ImagePaths.Count > 0 || !string.IsNullOrWhiteSpace(detail.SubmissionComments))) return true;
-        if ((await _dailySubmissionRepository.GetByHomeworkAsync(homework.Id))?.Count > 0) return true;
-        return (await _processLogRepository.GetByHomeworkIdAsync(homework.Id))?.Any(log =>
+        if ((await _dailySubmissions.GetByHomeworkAsync(homework.Id))?.Count > 0) return true;
+        return (await _processLog.GetByHomeworkIdAsync(homework.Id))?.Any(log =>
             log.Action is (int)ProcessAction.Submitted or (int)ProcessAction.Reviewed) == true;
     }
 
@@ -55,15 +55,15 @@ public partial class HomeworkDomainService
 
     public async Task<bool> UpdateAssignmentAsync(Guid id, HomeworkAssignmentUpdate update)
     {
-        var homework = await _homeworkRepository.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id);
         if (homework == null) return false;
         EnsureAssignmentOwner(homework, update.ActorId);
         if (update.ExpectedVersion.HasValue && update.ExpectedVersion != homework.AssignmentVersion)
             throw new HomeworkValidationException("HOMEWORK_CONFLICT", "Homework changed; reload before editing");
         if (update.Title != null && (string.IsNullOrWhiteSpace(update.Title) || update.Title.Trim().Length > 200))
             throw new HomeworkValidationException("HOMEWORK_INVALID_TITLE", "Title must contain 1 to 200 characters");
-        var instructions = update.AssignmentInstructions == null ? null : NormalizeAssignmentInstructions(update.AssignmentInstructions);
-        var attachments = update.Attachments == null ? null : ValidateAssignmentAttachments(homework, update.Attachments);
+        var instructions = update.AssignmentInstructions == null ? null : NormalizeInstructions(update.AssignmentInstructions);
+        var attachments = update.Attachments == null ? null : ValidateAttachments(homework, update.Attachments);
         var changesWindow = (update.PeriodDays.HasValue && update.PeriodDays != homework.PeriodDays)
             || (update.StartDate.HasValue && update.StartDate != homework.StartDate);
         if (changesWindow)
@@ -91,15 +91,15 @@ public partial class HomeworkDomainService
         homework.AssignmentVersion++;
         if (update.AssignmentInstructions != null)
         {
-            var detail = await _homeworkDetailRepository.GetByHomeworkIdAsync(id);
+            var detail = await _details.GetByHomeworkIdAsync(id);
             if (detail != null)
             {
                 detail.AssignmentInstructions = instructions;
-                await _homeworkDetailRepository.UpdateAsync(detail);
+                await _details.UpdateAsync(detail);
             }
         }
         if (attachments != null) await AttachmentRepository.ReplaceAsync(homework, attachments);
-        await _homeworkRepository.UpdateAsync(homework);
+        await _homework.UpdateAsync(homework);
         await _unitOfWork.SaveChangesAsync();
         if (_imageCleaner != null) await _imageCleaner.CleanAsync(id);
         return true;
@@ -108,7 +108,7 @@ public partial class HomeworkDomainService
     // Null means not found; true means physical image cleanup is queued for retry.
     public async Task<bool?> DeleteAssignmentAsync(Guid id, Guid actorId)
     {
-        var homework = await _homeworkRepository.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id);
         if (homework == null) return null;
         EnsureAssignmentOwner(homework, actorId);
         if (await HasSubmissionsAsync(homework))
@@ -117,13 +117,13 @@ public partial class HomeworkDomainService
         homework.DeletedAt = DateTimeOffset.UtcNow;
         homework.UpdatedAt = homework.DeletedAt;
         homework.AssignmentVersion++;
-        await _homeworkRepository.UpdateAsync(homework);
+        await _homework.UpdateAsync(homework);
         // Deletion and the durable image cleanup queue commit together. No submission or log is deleted.
         await _unitOfWork.SaveChangesAsync();
         return _imageCleaner == null || !await _imageCleaner.CleanAsync(id);
     }
 
-    private static List<HomeworkAttachmentModel> ValidateAssignmentAttachments(
+    private static List<HomeworkAttachmentModel> ValidateAttachments(
         HomeworkModel homework, List<HomeworkAttachmentModel>? attachments)
     {
         if (attachments == null) return new();

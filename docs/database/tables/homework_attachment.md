@@ -2,7 +2,7 @@
 
 ## Storage
 
-`homework_attachment` stores one image or link per row. It is owned by Homework,
+`homework_attachment` stores one image or link per row. It is owned by Exercita,
 not by Student upload records. No numbered image/link columns or migration of
 existing submission images are used.
 
@@ -55,7 +55,7 @@ list. No destructive backfill is needed. Editing one old multi-student check-in
 row detaches only that row into a fresh single-student batch.
 
 1. Deploy Student's assignment image promotion/deletion routes.
-2. Deploy Homework; ensure the shared `StudentService:Url` resolves to Student
+2. Deploy Exercita; ensure the shared `StudentService:Url` resolves to Student
    from its runtime network. Consul already supplies this service endpoint;
    `StudentService__Url` can override it. Local fallback is `http://localhost:5005`.
    The hosted cleanup worker starts after schema initialization.
@@ -63,14 +63,14 @@ row detaches only that row into a fresh single-student batch.
    attachments preserve existing collections; old multi-student creation is rejected.
 
 Keep the additive schema on rollback. Once a task has been soft-deleted, do not
-roll back to a Homework binary that ignores `deleted_at`: it would expose deleted
+roll back to an Exercita binary that ignores `deleted_at`: it would expose deleted
 rows again. Roll back only to a compatible binary, or carry the deletion filter
 and creator/submission guards forward. Stop the worker before maintenance that
 changes image ownership; pending cleanup records must be retained.
 
 ## Verification
 
-Run the Homework Release build and tests. Set `HOMEWORK_REFERENCE_TEST_CONNECTION`
+Run the Exercita Release build and tests. Set `HOMEWORK_REFERENCE_TEST_CONNECTION`
 to an **owned disposable PostgreSQL 15 instance** to enable real migration and
 concurrency tests; the test role must create/drop databases. Each test uses an
 isolated database. `HomeworkAssignmentPostgresTests` covers additive upgrade,

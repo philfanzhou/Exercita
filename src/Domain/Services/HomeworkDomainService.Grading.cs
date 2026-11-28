@@ -1,0 +1,165 @@
+using System.Globalization;
+using Exercita.Domain.Models;
+
+namespace Exercita.Domain.Services;
+
+public partial class HomeworkDomainService
+{
+    private const decimal DefaultMaxScore = 100m;
+    private const decimal MaximumAllowedScore = 10_000m;
+
+    public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
+        string? reviewComments, decimal? gradeValue)
+    {
+        var homework = await _homework.GetByIdAsync(homeworkId);
+        if (homework == null) return false;
+        if (!Guid.TryParse(reviewerId, out var reviewerGuid) || reviewerGuid == Guid.Empty)
+            throw new HomeworkValidationException("HOMEWORK_FORBIDDEN", "无法识别批阅教师");
+        if (homework.HomeworkType != HomeworkTypeConstants.Normal)
+            throw new HomeworkValidationException("HOMEWORK_NOT_NORMAL", "作业类型不是一次性作业");
+        if (homework.Status is not ((int)HomeworkStatus.Submitted) and not ((int)HomeworkStatus.Reviewed))
+            throw new HomeworkValidationException("HOMEWORK_INVALID_STATUS", "只有已提交或已批阅作业可以批阅");
+
+        NormalizeGrading(homework);
+        ValidateGradeValue(homework, gradeValue);
+
+        var detail = await _details.GetByHomeworkIdAsync(homeworkId);
+        if (detail == null)
+            throw new HomeworkValidationException("HOMEWORK_DETAIL_NOT_FOUND", "作业详情不存在");
+
+        var isUpdate = homework.Status == (int)HomeworkStatus.Reviewed;
+        var previousGradeValue = detail.GradeValue ?? detail.Score;
+        var previousComments = detail.ReviewComments;
+        var reviewedAt = DateTimeOffset.UtcNow;
+        homework.Status = (int)HomeworkStatus.Reviewed;
+        homework.UpdatedAt = reviewedAt;
+        detail.GradeValue = homework.GradingType == GradingTypeConstants.CommentOnly
+            ? null
+            : gradeValue;
+        detail.Score = ShouldMirrorLegacyScore(homework, gradeValue)
+            ? decimal.ToInt32(gradeValue!.Value)
+            : null;
+        detail.ReviewComments = string.IsNullOrWhiteSpace(reviewComments) ? null : reviewComments.Trim();
+        detail.ReviewedBy = reviewerGuid;
+        detail.ReviewedAt = reviewedAt;
+
+        var processLog = new HomeworkProcessLogModel
+        {
+            Id = Guid.NewGuid(),
+            HomeworkId = homeworkId,
+            Action = (int)ProcessAction.Reviewed,
+            Details = BuildReviewLogDetails(
+                isUpdate,
+                reviewerGuid,
+                homework.GradingType!,
+                previousGradeValue,
+                detail.GradeValue,
+                previousComments,
+                detail.ReviewComments),
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        await _processLog.AddAsync(processLog);
+
+        await _details.UpdateAsync(detail);
+        await _homework.UpdateAsync(homework);
+        await _unitOfWork.SaveChangesAsync();
+        return true;
+    }
+
+    private static void NormalizeGrading(HomeworkModel homework)
+    {
+        if (homework.HomeworkType != HomeworkTypeConstants.Normal)
+            return;
+
+        var gradingType = string.IsNullOrWhiteSpace(homework.GradingType)
+            ? GradingTypeConstants.Points
+            : homework.GradingType.Trim();
+        gradingType = gradingType.ToLowerInvariant() switch
+        {
+            "percentage" => GradingTypeConstants.Percentage,
+            "points" => GradingTypeConstants.Points,
+            "commentonly" => GradingTypeConstants.CommentOnly,
+            _ => throw new HomeworkValidationException(
+                "HOMEWORK_INVALID_GRADING_TYPE",
+                "批阅方式无效"),
+        };
+
+        homework.GradingType = gradingType;
+        if (gradingType == GradingTypeConstants.Points)
+        {
+            var maxScore = homework.MaxScore ?? DefaultMaxScore;
+            if (maxScore < 0.01m
+                || maxScore > MaximumAllowedScore
+                || decimal.Round(maxScore, 2) != maxScore)
+            {
+                throw new HomeworkValidationException(
+                    "HOMEWORK_INVALID_MAX_SCORE",
+                    "满分必须在0.01到10000之间，且最多保留两位小数");
+            }
+
+            homework.MaxScore = maxScore;
+            return;
+        }
+
+        homework.MaxScore = null;
+    }
+
+    private static void ValidateGradeValue(HomeworkModel homework, decimal? gradeValue)
+    {
+        if (homework.GradingType == GradingTypeConstants.CommentOnly)
+        {
+            if (gradeValue.HasValue)
+            {
+                throw new HomeworkValidationException(
+                    "HOMEWORK_GRADE_VALUE_NOT_ALLOWED",
+                    "仅评语方式不能填写数值结果");
+            }
+
+            return;
+        }
+
+        if (!gradeValue.HasValue)
+            throw new HomeworkValidationException("HOMEWORK_GRADE_VALUE_REQUIRED", "请填写批阅结果");
+        if (decimal.Round(gradeValue.Value, 2) != gradeValue.Value)
+        {
+            throw new HomeworkValidationException(
+                "HOMEWORK_INVALID_GRADE_VALUE",
+                "批阅结果最多保留两位小数");
+        }
+
+        var maximum = homework.GradingType == GradingTypeConstants.Percentage
+            ? 100m
+            : homework.MaxScore ?? DefaultMaxScore;
+        if (gradeValue.Value < 0m || gradeValue.Value > maximum)
+        {
+            throw new HomeworkValidationException(
+                "HOMEWORK_INVALID_GRADE_VALUE",
+                $"批阅结果必须在0到{maximum.ToString("0.##", CultureInfo.InvariantCulture)}之间");
+        }
+    }
+
+    private static bool ShouldMirrorLegacyScore(HomeworkModel homework, decimal? gradeValue)
+        => homework.GradingType == GradingTypeConstants.Points
+           && homework.MaxScore == DefaultMaxScore
+           && gradeValue.HasValue
+           && decimal.Truncate(gradeValue.Value) == gradeValue.Value
+           && gradeValue.Value is >= 0m and <= 100m;
+
+    private static string BuildReviewLogDetails(
+        bool isUpdate,
+        Guid reviewerId,
+        string gradingType,
+        decimal? previousValue,
+        decimal? currentValue,
+        string? previousComments,
+        string? currentComments)
+    {
+        static string FormatValue(decimal? value)
+            => value?.ToString("0.##", CultureInfo.InvariantCulture) ?? "none";
+
+        return $"Homework review {(isUpdate ? "updated" : "completed")}. "
+               + $"Reviewer: {reviewerId:D}; GradingType: {gradingType}; "
+               + $"Value: {FormatValue(previousValue)} -> {FormatValue(currentValue)}; "
+               + $"CommentsChanged: {!string.Equals(previousComments, currentComments, StringComparison.Ordinal)}";
+    }
+}

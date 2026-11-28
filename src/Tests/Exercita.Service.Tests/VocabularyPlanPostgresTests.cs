@@ -1,15 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Exercita.Database;
-using Exercita.Database.Repositories;
-using Exercita.Domain.Models;
-using Exercita.Domain.Services;
 
 namespace Exercita.Service.Tests;
 
@@ -21,10 +14,10 @@ namespace Exercita.Service.Tests;
 /// </summary>
 public sealed class VocabularyPlanPostgresTests
 {
-    [VocabularyPlanPostgresFact]
+    [PostgresFact]
     public async Task FreshDatabase_CreatesColumnsAndPartialUniqueIndexes_IdempotentlyAsync()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var fixture = await PostgresDatabase.CreateAsync();
         await using var context = fixture.Context();
         await DatabaseInitializer.InitializeAsync(context, NullLoggerFactory.Instance);
         await DatabaseInitializer.InitializeAsync(context, NullLoggerFactory.Instance);
@@ -53,10 +46,10 @@ public sealed class VocabularyPlanPostgresTests
         ((string)operationIndex[0]).Should().Contain("WHERE (operation_id IS NOT NULL)");
     }
 
-    [VocabularyPlanPostgresFact]
+    [PostgresFact]
     public async Task PartialUniqueIndexes_RejectDuplicatesButAllowNullsAsync()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var fixture = await PostgresDatabase.CreateAsync();
         await using var context = fixture.Context();
         await DatabaseInitializer.InitializeAsync(context, NullLoggerFactory.Instance);
 
@@ -82,10 +75,10 @@ public sealed class VocabularyPlanPostgresTests
             "the same operation must not create a second row for one student");
     }
 
-    [VocabularyPlanPostgresFact]
+    [PostgresFact]
     public async Task LegacyDatabase_IsUpgradedToFreshStructureAndKeepsPlanIdNullAsync()
     {
-        await using var fixture = await Fixture.CreateAsync();
+        await using var fixture = await PostgresDatabase.CreateAsync();
 
         // Pre-upgrade shape: the homework table exactly as the pre-change initializer created
         // it (columns and indexes), i.e. without plan_id / operation_id and their unique indexes.
@@ -134,7 +127,7 @@ public sealed class VocabularyPlanPostgresTests
         legacyRow[1].Should().Be(DBNull.Value);
 
         // Column and index parity with a fresh database.
-        await using var fresh = await Fixture.CreateAsync();
+        await using var fresh = await PostgresDatabase.CreateAsync();
         await using (var freshContext = fresh.Context())
         {
             await DatabaseInitializer.InitializeAsync(freshContext, NullLoggerFactory.Instance);
@@ -157,14 +150,14 @@ public sealed class VocabularyPlanPostgresTests
                      '{planId}','{operationId}','{Guid.NewGuid()}');
             """;
 
-    private static async Task AssertDuplicateKeyAsync(Fixture fixture, string sql, string because)
+    private static async Task AssertDuplicateKeyAsync(PostgresDatabase fixture, string sql, string because)
     {
         var act = () => fixture.SqlAsync(sql);
         (await act.Should().ThrowAsync<PostgresException>(because))
             .Where(exception => exception.SqlState == "23505");
     }
 
-    private static async Task<List<string>> ColumnNamesAsync(Fixture fixture)
+    private static async Task<List<string>> ColumnNamesAsync(PostgresDatabase fixture)
     {
         var rows = await fixture.QueryAsync(
             "SELECT column_name FROM information_schema.columns " +
@@ -172,88 +165,11 @@ public sealed class VocabularyPlanPostgresTests
         return rows.Select(row => (string)row[0]).ToList();
     }
 
-    private static async Task<List<string>> IndexNamesAsync(Fixture fixture)
+    private static async Task<List<string>> IndexNamesAsync(PostgresDatabase fixture)
     {
         var rows = await fixture.QueryAsync(
             "SELECT indexname FROM pg_indexes " +
             "WHERE schemaname='public' AND tablename='homework' ORDER BY indexname");
         return rows.Select(row => (string)row[0]).ToList();
-    }
-
-
-    private sealed class Fixture(string admin, string name) : IAsyncDisposable
-    {
-        public string Connection { get; } = new NpgsqlConnectionStringBuilder(admin) { Database = name }.ConnectionString;
-
-        public HomeworkDbContext Context()
-            => new(new DbContextOptionsBuilder<HomeworkDbContext>().UseNpgsql(Connection).Options);
-
-        public HomeworkDomainService DomainService(HomeworkDbContext context)
-            => new(
-                new HomeworkRepository(context),
-                new HomeworkDetailRepository(context),
-                new HomeworkProcessLogRepository(context),
-                new HomeworkDailySubmissionRepository(context),
-                new UnitOfWork(context),
-                NullLogger<HomeworkDomainService>.Instance,
-                new HomeworkAnnotationRepository(context));
-
-        public static async Task<Fixture> CreateAsync()
-        {
-            var admin = Environment.GetEnvironmentVariable("HOMEWORK_REFERENCE_TEST_CONNECTION")!;
-            var name = "homework_vocab_ikkt4t_" + Guid.NewGuid().ToString("N");
-            await using var connection = new NpgsqlConnection(admin);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", connection);
-            await command.ExecuteNonQueryAsync();
-            return new(admin, name);
-        }
-
-        public async Task SqlAsync(string sql)
-        {
-            await using var connection = new NpgsqlConnection(Connection);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand(sql, connection);
-            await command.ExecuteNonQueryAsync();
-        }
-
-        public async Task<List<object[]>> QueryAsync(string sql)
-        {
-            await using var connection = new NpgsqlConnection(Connection);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand(sql, connection);
-            await using var reader = await command.ExecuteReaderAsync();
-            var rows = new List<object[]>();
-            while (await reader.ReadAsync())
-            {
-                var row = new object[reader.FieldCount];
-                reader.GetValues(row);
-                rows.Add(row);
-            }
-            return rows;
-        }
-
-        public async Task<object[]> QuerySingleAsync(string sql)
-        {
-            var rows = await QueryAsync(sql);
-            return Assert.Single(rows);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await using var connection = new NpgsqlConnection(admin);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", connection);
-            await command.ExecuteNonQueryAsync();
-        }
-    }
-}
-
-public sealed class VocabularyPlanPostgresFactAttribute : FactAttribute
-{
-    public VocabularyPlanPostgresFactAttribute()
-    {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HOMEWORK_REFERENCE_TEST_CONNECTION")))
-            Skip = "Set HOMEWORK_REFERENCE_TEST_CONNECTION to an owned PostgreSQL 15 instance.";
     }
 }

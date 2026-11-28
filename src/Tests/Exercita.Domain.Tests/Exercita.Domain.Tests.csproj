@@ -24,7 +24,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Domain\Exercita.Domain.csproj" />
-    <ProjectReference Include="..\..\Database\Exercita.Database.csproj" />
   </ItemGroup>
 
 </Project>

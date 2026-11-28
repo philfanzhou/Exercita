@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -82,7 +79,7 @@ public static class PeriodicCheckInEndpoints
             var (items, totalCount) = await service.GetTeacherPeriodicTasksAsync(
                 teacherId, subject ?? 0, resolvedPage, resolvedSize);
 
-            var totalPages = resolvedSize > 0 ? (totalCount + resolvedSize - 1) / resolvedSize : 0;
+            var totalPages = (totalCount + resolvedSize - 1) / resolvedSize;
 
             return Results.Ok(new
             {
