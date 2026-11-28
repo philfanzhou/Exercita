@@ -6,7 +6,7 @@ Current authority: [ADR-0024](https://gitee.com/philfanzhou/Ruoyu.Study/blob/418
 
 Both student lists and teacher task summaries exclude legacy VocabularyPlan rows before status counts, aggregation and pagination. An explicit VocabularyPlan filter returns an empty list. Historical rows remain in environments not explicitly consolidated. Both creation and by-plan-ids lookup return 410 HOMEWORK_VOCABULARY_RETIRED without database access; retired creation/idempotency/lookup implementations are removed. Generic domain creation also rejects the retired type before persistence. Frontend homework lists support only Normal and PeriodicCheckIn, with no vocabulary enrichment or navigation. This replaces any previous statement that all three task types enter the same list.
 
-`GET /api/homework` 查询一个学生的作业，由 Portal 在请求边界验证学生归属。数据主责仍在 Homework；详情、提交和批阅契约保持独立。
+`GET /api/homework` 查询一个学生的作业，由 Portal 在请求边界验证学生归属。数据主责仍在 Exercita；详情、提交和批阅契约保持独立。
 
 ## 请求
 
@@ -48,4 +48,4 @@ parameters and forwards encoded dates; client selection grants no access.
 
 设置 `HOMEWORK_REFERENCE_TEST_CONNECTION` 为自有 PostgreSQL 15 的管理连接后，测试会在唯一命名的临时数据库中执行真实 Npgsql 查询并清理；不指向共享或生产数据库。未配置时 PostgreSQL 专项显式跳过。
 
-先部署此 Homework 服务，再部署发送边界的新学生前端。旧前端查询获得有界默认范围；新前端在旧服务返回缺少状态计数时隐藏计数。真实部署联调与物理手机验证需另行执行，不由单元测试或受控浏览器替代。
+先部署 Exercita，再部署发送边界的新学生前端。旧前端查询获得有界默认范围；新前端在旧服务返回缺少状态计数时隐藏计数。真实部署联调与物理手机验证需另行执行，不由单元测试或受控浏览器替代。

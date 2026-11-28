@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using FluentAssertions;
 using Mapster;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +9,6 @@ using Exercita.Database.Repositories;
 using Exercita.Domain.Models;
 using Exercita.Domain.Repositories;
 using Exercita.Domain.Services;
-using Xunit;
 
 namespace Exercita.Service.Tests;
 

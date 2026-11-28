@@ -1,4 +1,4 @@
-# ADR-003：Homework 服务目标态为 WebAPI-Only（冻结决策）
+# ADR-003：Exercita 服务目标态为 WebAPI-Only（冻结决策）
 
 ## 状态
 
@@ -6,7 +6,7 @@
 
 ## 背景
 
-ruoyu.homework 服务当前是 **WebAPI/gRPC 混合态**：
+作出该决策时，Exercita 的前身 `ruoyu.homework` 采用 **WebAPI/gRPC 混合态**：
 - Normal 作业（9 个 RPC：Create/Get/Update/Delete/Submit/Review/LogProcess/GetProcessHistory/GetList）通过 gRPC 主机（端口 5008，`HomeworkGrpcServiceBase`）+ gRPC `HomeworkServiceImpl`。
 - ADR-002 新 PeriodicCheckIn 功能（打卡 = 5 个 HTTP 端点，端口 5009）已实现纯 HTTP。
 - 教师指派 N 天打卡任务 / 学生每日上传图片 场景（即"连续10天背单词"）是 Normal + PeriodicCheckIn 两类作业的 HTTP 承载主体。
@@ -15,7 +15,7 @@ ruoyu.homework 服务当前是 **WebAPI/gRPC 混合态**：
 
 ## 决策
 
-**Homework 服务的目标态是 WebAPI-Only。全部 14 个 API 端点通过 HTTP 暴露（9 个 Normal HTTP + 5 个 PeriodicCheckIn HTTP）。**
+**Exercita 服务的目标态是 WebAPI-Only。全部 14 个 API 端点通过 HTTP 暴露（9 个 Normal HTTP + 5 个 PeriodicCheckIn HTTP）。**
 
 ### 硬约束（实现 agent 必须遵守）
 
@@ -40,7 +40,7 @@ ruoyu.homework 服务当前是 **WebAPI/gRPC 混合态**：
 
 ### 动机
 
-- 协议收敛：homework、doclibrary（现已迁出为独立仓库 Doctheca，ADR-0012）、questionBank（现已迁出为独立仓库 Quaestura，ADR-0011）最终统一 HTTP；仅 student / mistake 保留 gRPC（investigation 阶段保留）。
+- 协议收敛：Exercita、doclibrary（现已迁出为独立仓库 Doctheca，ADR-0012）、questionBank（现已迁出为独立仓库 Quaestura，ADR-0011）最终统一 HTTP；仅 student / mistake 保留 gRPC（investigation 阶段保留）。
 - 运维简化：双协议增加 tracing、证书、LB 配置成本。HTTP 一致性降低跨服务调试成本。
 - 新同学 onboarding：不再需要同时理解 gRPC proto + REST 控制器两套范式。
 - 对齐 ADR-002：PeriodicCheckIn 默认走了 HTTP — 把隐性选择升级为显性 policy。

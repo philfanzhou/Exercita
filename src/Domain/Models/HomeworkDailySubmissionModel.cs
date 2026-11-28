@@ -1,5 +1,3 @@
-using System;
-
 namespace Exercita.Domain.Models;
 
 public class HomeworkDailySubmissionModel

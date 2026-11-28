@@ -1,24 +1,22 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Npgsql;
 using Microsoft.Extensions.Logging;
 
 namespace Exercita.Database;
 
-internal static class HomeworkSchemaInitializer
+internal static class SchemaInitializer
 {
     internal static async Task InitializeAsync(
-        HomeworkDbContext context, ILoggerFactory loggerFactory, Func<string, string?> getTableCreationSql)
+        HomeworkDbContext context, ILoggerFactory loggerFactory)
     {
         var logger = loggerFactory.CreateLogger("DatabaseInitializer");
 
         var pendingMigrations = (await context.Database.GetPendingMigrationsAsync()).ToList();
 
         var canConnect = await context.Database.CanConnectAsync();
-        if (!pendingMigrations.Any())
+        if (pendingMigrations.Count == 0)
         {
             if (!canConnect)
             {
@@ -29,7 +27,7 @@ internal static class HomeworkSchemaInitializer
             }
 
             logger.LogInformation("数据库已是最新状态，无需迁移");
-            await EnsureSchemaIntegrityAsync(context, logger, getTableCreationSql);
+            await EnsureSchemaIntegrityAsync(context, logger);
             return;
         }
 
@@ -52,11 +50,11 @@ internal static class HomeworkSchemaInitializer
                 await context.Database.MigrateAsync();
                 logger.LogInformation("遗留数据库迁移完成");
             }
-            catch (Exception ex) when (IsDuplicateTableError(ex))
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateTable)
             {
                 logger.LogWarning("遗留数据库中已存在部分表，切换到兼容模式");
                 await StampMigrationsAsync(context, pendingMigrations, logger);
-                await EnsureSchemaIntegrityAsync(context, logger, getTableCreationSql);
+                await EnsureSchemaIntegrityAsync(context, logger);
             }
         }
         else
@@ -66,14 +64,6 @@ internal static class HomeworkSchemaInitializer
             await context.Database.MigrateAsync();
             logger.LogInformation("数据库迁移完成");
         }
-    }
-
-    private static bool IsDuplicateTableError(Exception ex)
-    {
-        var typeName = ex.GetType().FullName;
-        if (typeName == "Npgsql.PostgresException" && ex.GetType().GetProperty("SqlState")?.GetValue(ex) is string sqlState)
-            return sqlState == "42P07";
-        return false;
     }
 
     private static async Task StampMigrationsAsync(
@@ -124,7 +114,7 @@ internal static class HomeworkSchemaInitializer
     }
 
     private static async Task EnsureSchemaIntegrityAsync(
-        HomeworkDbContext context, ILogger logger, Func<string, string?> getTableCreationSql)
+        HomeworkDbContext context, ILogger logger)
     {
         var entityTypes = context.Model.GetEntityTypes();
         var missingTables = new List<string>();
@@ -163,20 +153,20 @@ internal static class HomeworkSchemaInitializer
             await context.Database.CloseConnectionAsync();
         }
 
-        if (!missingTables.Any())
+        if (missingTables.Count == 0)
         {
             return;
         }
 
         // Create missing parent tables before their dependants.
-        var orderedMissingTables = TopologicalSortTables(entityTypes, missingTables);
+        var orderedMissingTables = OrderByDependencies(entityTypes, missingTables);
 
         logger.LogWarning("检测到缺失的数据库表：{Tables}，正在按 FK 依赖顺序自动修复：{OrderedTables}",
             string.Join(", ", missingTables), string.Join(", ", orderedMissingTables));
 
         foreach (var tableName in orderedMissingTables)
         {
-            var sql = getTableCreationSql(tableName);
+            var sql = GetTableCreationSql(tableName);
             if (sql != null)
             {
                 // Declarative DDL contains literal JSON/function braces, not EF format placeholders.
@@ -191,8 +181,8 @@ internal static class HomeworkSchemaInitializer
         }
     }
 
-    private static List<string> TopologicalSortTables(
-        System.Collections.Generic.IEnumerable<Microsoft.EntityFrameworkCore.Metadata.IEntityType> entityTypes,
+    private static List<string> OrderByDependencies(
+        IEnumerable<IEntityType> entityTypes,
         List<string> missingTables)
     {
         var missingSet = new HashSet<string>(missingTables);
@@ -227,8 +217,7 @@ internal static class HomeworkSchemaInitializer
         void Visit(string table)
         {
             if (visited.Contains(table)) return;
-            if (visiting.Contains(table)) return;
-            visiting.Add(table);
+            if (!visiting.Add(table)) return;
 
             if (dependencies.TryGetValue(table, out var deps))
             {
@@ -249,5 +238,124 @@ internal static class HomeworkSchemaInitializer
         }
 
         return result;
+    }
+
+    private static string? GetTableCreationSql(string tableName)
+    {
+        return tableName switch
+        {
+            "homework_attachment" => HomeworkAttachmentSchema.AttachmentsSql,
+            "homework_image_cleanup" => HomeworkAttachmentSchema.CleanupSql,
+            "homework" => @"
+                CREATE TABLE IF NOT EXISTS homework (
+                    deleted_at TIMESTAMPTZ NULL,
+                    assignment_version INT NOT NULL DEFAULT 0,
+                    assigned_at TIMESTAMPTZ NULL,
+                    id uuid NOT NULL,
+                    student_id character varying(36) NOT NULL,
+                    subject integer NOT NULL,
+                    title character varying(200) NULL,
+                    status integer NOT NULL,
+                    deadline timestamp with time zone NULL,
+                    created_at timestamp with time zone NOT NULL,
+                    updated_at timestamp with time zone NULL,
+                    homework_type character varying(30) NOT NULL DEFAULT 'Normal',
+                    period_days integer NULL,
+                    start_date date NULL,
+                    teacher_id uuid NULL,
+                    batch_id uuid NULL,
+                    plan_id uuid NULL,
+                    operation_id uuid NULL,
+                    assignment_instructions text NULL,
+                    grading_type character varying(30) NULL,
+                    max_score numeric(10,2) NULL,
+                    CONSTRAINT PK_homework PRIMARY KEY (id)
+                );
+                CREATE INDEX IF NOT EXISTS IX_homework_student_id ON homework (student_id);
+                CREATE INDEX IF NOT EXISTS IX_homework_student_id_subject_status ON homework (student_id, subject, status);
+                CREATE INDEX IF NOT EXISTS IX_homework_status ON homework (status);
+                CREATE INDEX IF NOT EXISTS IX_homework_created_at ON homework (created_at);
+                CREATE INDEX IF NOT EXISTS IX_homework_homework_type ON homework (homework_type);
+                CREATE INDEX IF NOT EXISTS IX_homework_teacher_id ON homework (teacher_id);
+                CREATE INDEX IF NOT EXISTS IX_homework_teacher_type_created
+                    ON homework (teacher_id, homework_type, created_at DESC);
+                CREATE INDEX IF NOT EXISTS IX_homework_batch_id ON homework (batch_id);
+                CREATE UNIQUE INDEX IF NOT EXISTS UX_homework_plan_id
+                    ON homework (plan_id) WHERE plan_id IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS UX_homework_operation_student
+                    ON homework (operation_id, student_id) WHERE operation_id IS NOT NULL;",
+
+            "homework_detail" => @"
+                CREATE TABLE IF NOT EXISTS homework_detail (
+                    id uuid NOT NULL,
+                    homework_id uuid NOT NULL,
+                    image_paths text NOT NULL DEFAULT '[]',
+                    comments text NULL,
+                    assignment_instructions text NULL,
+                    submission_comments text NULL,
+                    submitted_at timestamp with time zone NULL,
+                    score integer NULL,
+                    grade_value numeric(10,2) NULL,
+                    review_comments text NULL,
+                    reviewed_by uuid NULL,
+                    reviewed_at timestamp with time zone NULL,
+                    CONSTRAINT PK_homework_detail PRIMARY KEY (id),
+                    CONSTRAINT FK_homework_detail_homework_homework_id
+                        FOREIGN KEY (homework_id) REFERENCES homework(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS IX_homework_detail_homework_id ON homework_detail (homework_id);",
+
+            "homework_process_log" => @"
+                CREATE TABLE IF NOT EXISTS homework_process_log (
+                    id uuid NOT NULL,
+                    homework_id uuid NOT NULL,
+                    action integer NOT NULL,
+                    details text NULL,
+                    created_at timestamp with time zone NOT NULL,
+                    CONSTRAINT PK_homework_process_log PRIMARY KEY (id),
+                    CONSTRAINT FK_homework_process_log_homework_homework_id
+                        FOREIGN KEY (homework_id) REFERENCES homework(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS IX_homework_process_log_homework_id_created_at ON homework_process_log (homework_id, created_at);
+                CREATE INDEX IF NOT EXISTS IX_homework_process_log_created_at ON homework_process_log (created_at);",
+
+            "homework_daily_submission" => @"
+                CREATE TABLE IF NOT EXISTS homework_daily_submission (
+                    id uuid NOT NULL,
+                    homework_id uuid NOT NULL,
+                    student_id uuid NOT NULL,
+                    sub_date date NOT NULL,
+                    image_paths jsonb NOT NULL DEFAULT '[]',
+                    status character varying(20) NOT NULL DEFAULT 'absent',
+                    submitted_at timestamp with time zone NULL,
+                    created_at timestamp with time zone NOT NULL DEFAULT now(),
+                    CONSTRAINT PK_homework_daily_submission PRIMARY KEY (id),
+                    CONSTRAINT FK_homework_daily_submission_homework
+                        FOREIGN KEY (homework_id) REFERENCES homework(id) ON DELETE CASCADE,
+                    CONSTRAINT UQ_hds_homework_student_date
+                        UNIQUE (homework_id, student_id, sub_date)
+                );
+                CREATE INDEX IF NOT EXISTS idx_hds_calendar
+                    ON homework_daily_submission (homework_id, student_id, sub_date);",
+
+            "homework_annotation" => @"
+                CREATE TABLE IF NOT EXISTS homework_annotation (
+                    id uuid NOT NULL,
+                    homework_id uuid NOT NULL,
+                    source_image_path text NOT NULL,
+                    document_json jsonb NOT NULL DEFAULT '{""version"":1,""marks"":[]}'::jsonb,
+                    edit_token uuid NOT NULL,
+                    updated_by uuid NULL,
+                    created_at timestamp with time zone NOT NULL,
+                    updated_at timestamp with time zone NOT NULL,
+                    CONSTRAINT PK_homework_annotation PRIMARY KEY (id),
+                    CONSTRAINT FK_homework_annotation_homework
+                        FOREIGN KEY (homework_id) REFERENCES homework(id) ON DELETE CASCADE
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS UX_homework_annotation_homework_source
+                    ON homework_annotation (homework_id, source_image_path);",
+
+            _ => null
+        };
     }
 }

@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Exercita.Database.Entities;
 using Exercita.Domain.Models;
@@ -28,7 +24,7 @@ public class HomeworkRepository : IHomeworkRepository
     public async Task<HomeworkModel?> GetByIdAsync(Guid id)
     {
         var entity = await _dbContext.Homeworks.FindAsync(id);
-        return entity?.DeletedAt == null ? entity?.Adapt<HomeworkModel>() : null;
+        return entity is { DeletedAt: null } ? entity.Adapt<HomeworkModel>() : null;
     }
 
     public async Task<bool> UpdateAsync(HomeworkModel model)
@@ -177,27 +173,13 @@ public class HomeworkRepository : IHomeworkRepository
         // (title, subject, startDate, periodDays). Subject is part of the key so legacy rows that
         // share title/dates but differ in subject are not merged into a single batch.
         var groups = rows
-            .Select(h => new
-            {
-                h.Id,
-                h.Title,
-                h.Subject,
-                h.StartDate,
-                h.PeriodDays,
-                h.CreatedAt,
-                h.AssignedAt,
-                h.StudentId,
-                Key = h.BatchId.HasValue
-                    ? ((Guid?)h.BatchId.Value, (string?)null, (int?)null, (DateOnly?)null, (int?)null)
-                    : ((Guid?)null, h.Title, (int?)h.Subject, (DateOnly?)h.StartDate, (int?)h.PeriodDays),
-            })
-            .GroupBy(h => h.Key)
+            .GroupBy(PeriodicBatchKey)
             .Select(g =>
             {
                 var first = g.OrderBy(h => h.Id).First();
                 return new PeriodicBatchSummaryModel
                 {
-                    BatchId = g.Key.Item1, // BatchId or null for legacy groups
+                    BatchId = g.Key.BatchId,
                     RepresentativeHomeworkId = first.Id,
                     Title = first.Title ?? string.Empty,
                     Subject = first.Subject,
@@ -226,6 +208,12 @@ public class HomeworkRepository : IHomeworkRepository
 
         return (items, totalCount);
     }
+
+    private static (Guid? BatchId, string? Title, int? Subject, DateOnly? StartDate, int? PeriodDays)
+        PeriodicBatchKey(HomeworkEntity homework)
+        => homework.BatchId.HasValue
+            ? (homework.BatchId, null, null, null, null)
+            : (null, homework.Title, homework.Subject, homework.StartDate, homework.PeriodDays);
 
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
         string studentId, int subject, int status, string? homeworkType, int page, int size)
@@ -356,6 +344,4 @@ public class HomeworkRepository : IHomeworkRepository
             .ToList();
         return (paths, hasMore);
     }
-
-
 }

@@ -8,7 +8,7 @@
 
 用户原始需求：教师给学生指派"N天打卡任务"，学生每天上传图片完成，俗称"打卡"；未来还会出现数学作业一次多图、以及"打印 PDF→作答→回传"场景。现有如下约束 / 资产：
 
-- `homework` 服务已有 Normal 一次性作业链路（homework + homework_detail + Submit/Review、OSS 图片路径落 homework_detail.image_paths、homework_process_log 状态机）。
+- Exercita 的前身 `ruoyu.homework` 已有 Normal 一次性作业链路（homework + homework_detail + Submit/Review、OSS 图片路径落 homework_detail.image_paths、homework_process_log 状态机）。
 - `student` 服务是图片上传主责（S3OssService → SeaweedFS `uploads/` 桶 / 预设 URL / 缩略图 + image_fingerprint 去重）。
 - 打卡相关旧表（`check_in` / `check_in_item`）在迁移 `20260608150000_RemoveCheckInTables.cs` 中已被删除。
 - 师生关系**没有**正经关系表；教师通过 teacher_portal BFF 的 `TeacherPortalStudentContext` 读管辖学生列表。
@@ -16,7 +16,7 @@
 
 ## 决策
 
-**"打卡"不再作为独立实体存在，而是 homework 的周期性扩展类型。** 在 homework 服务内新增 `homework_type` discriminator + `homework_daily_submission` 日历子表，复用 Normal 类型现有 detail 路径不破坏老作业。
+**"打卡"不再作为独立实体存在，而是 homework 的周期性扩展类型。** 在 Exercita 服务内新增 `homework_type` discriminator + `homework_daily_submission` 日历子表，复用 Normal 类型现有 detail 路径不破坏老作业。
 
 ### 核心选择（逐条经用户确认）
 

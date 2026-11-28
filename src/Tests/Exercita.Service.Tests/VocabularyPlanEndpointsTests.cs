@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Exercita.Service;
-using Xunit;
 
 namespace Exercita.Service.Tests;
 

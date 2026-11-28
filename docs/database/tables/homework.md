@@ -98,7 +98,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS UX_homework_operation_student
 
 Startup adds nullable `assigned_at` before its expression index. It never backfills
 from `updated_at`, which also includes submission/review activity. Old records,
-creation timestamps and submissions remain intact. Deploy Homework first, then
+creation timestamps and submissions remain intact. Deploy Exercita first, then
 teacher/student frontends; clients missing `assignedAt` fall back to `createdAt`.
 Keep the column/index on rollback; older binaries ignore them and restore the old
 creation-time ordering until upgraded again.

@@ -1,6 +1,6 @@
 # Homework
 
-Homework owns teacher assignments, student submissions and reviews. New assignments
+Exercita owns teacher assignments, student submissions and reviews. New assignments
 support `Normal` and `PeriodicCheckIn`, each assigned to exactly one student.
 Vocabulary learning is a continuous Daily activity owned by Student; legacy
 `VocabularyPlan` homework is retained for audit and excluded from homework lists.
@@ -24,7 +24,7 @@ The periodic request and response retain their array shapes for existing
 single-student clients. After trimming, removing blank IDs and case-insensitive
 deduplication, the request must contain exactly one student. Repeated forms of
 the same ID still create one row. The BFF resolves the canonical ID from Student;
-Homework independently enforces the one-student rule for internal callers.
+Exercita independently enforces the one-student rule for internal callers.
 
 Example periodic request from the browser:
 
@@ -233,12 +233,12 @@ a non-periodic task returns `HOMEWORK_NOT_PERIODIC`. The teacher view is read-on
 
 ## Architecture and trust
 
-Homework is HTTP-only; see
+Exercita is HTTP-only; see
 [ADR-003](../../overview/ADR-003-homework-webapi-only.md). Portal BFFs authenticate
-the user and authorize the student scope. Homework trusts their injected IDs and
+the user and authorize the student scope. Exercita trusts their injected IDs and
 does not authenticate user JWTs. The Teacher BFF checks managed-student access
 for details, changes, reviews, annotations, progress and calendars. Editing and
-deletion additionally require the original creator in both BFF and Homework.
+deletion additionally require the original creator in both the BFF and Exercita.
 Read, review and annotation permissions remain shared among managed-student teachers.
 
 Endpoints delegate to `HomeworkDomainService`, which accesses repository

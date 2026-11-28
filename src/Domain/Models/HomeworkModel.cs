@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace Exercita.Domain.Models;
 
 public class HomeworkModel

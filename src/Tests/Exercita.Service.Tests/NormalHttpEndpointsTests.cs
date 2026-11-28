@@ -1,18 +1,13 @@
-using System;
-using System.Collections.Generic;
 using System.Reflection;
-using System.Threading.Tasks;
 using FluentAssertions;
 using FluentAssertions.Execution;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Exercita.Domain.Models;
 using Exercita.Domain.Repositories;
 using Exercita.Domain.Services;
 using Exercita.Service;
-using Xunit;
 
 namespace Exercita.Service.Tests;
 
@@ -121,57 +116,6 @@ public class NormalHttpEndpointsTests
             null, new object?[] { studentId, subject, status, homeworkType, page, size, svc })!)!;
     }
 
-    /// <summary>
-    /// 从 IResult 中提取响应信封属性（success / errorCode / message / data）。
-    /// </summary>
-    private static Envelope ExtractEnvelope(IResult result)
-    {
-        var resultType = result.GetType();
-        object? inner = null;
-
-        // 尝试多种可能的属性名（不同 IResult 实现的属性名不同）
-        var valueProperty = resultType.GetProperty("Value")
-                         ?? resultType.GetProperty("ResponseValue");
-        if (valueProperty != null)
-        {
-            inner = valueProperty.GetValue(result);
-        }
-
-        if (inner == null)
-        {
-            // 尝试找任意可读属性中包含 success 字段的对象
-            foreach (var prop in resultType.GetProperties())
-            {
-                var val = prop.GetValue(result);
-                if (val != null && val.GetType().GetProperties().Any(p => p.Name == "success"))
-                {
-                    inner = val;
-                    break;
-                }
-            }
-        }
-
-        if (inner == null)
-            throw new InvalidOperationException($"Cannot extract envelope from {resultType.Name}");
-
-        var type = inner.GetType();
-        return new Envelope
-        {
-            Success = (bool?)type.GetProperty("success")?.GetValue(inner),
-            ErrorCode = (string?)type.GetProperty("errorCode")?.GetValue(inner),
-            Message = (string?)type.GetProperty("message")?.GetValue(inner),
-            Data = type.GetProperty("data")?.GetValue(inner)
-        };
-    }
-
-    private sealed class Envelope
-    {
-        public bool? Success { get; set; }
-        public string? ErrorCode { get; set; }
-        public string? Message { get; set; }
-        public object? Data { get; set; }
-    }
-
     // ===== M1 错误码映射测试（02-SPEC §3）=====
 
     [Fact]
@@ -180,7 +124,7 @@ public class NormalHttpEndpointsTests
         var req = new CreateHomeworkHttpRequest { StudentId = "", Subject = 1, ImagePaths = new List<string> { "img.jpg" } };
 
         var result = await InvokeCreateAsync(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         using (new AssertionScope())
         {
@@ -195,7 +139,7 @@ public class NormalHttpEndpointsTests
         var req = new CreateHomeworkHttpRequest { StudentId = "s1", Subject = 99, ImagePaths = new List<string> { "img.jpg" } };
 
         var result = await InvokeCreateAsync(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_INVALID_SUBJECT");
@@ -209,7 +153,7 @@ public class NormalHttpEndpointsTests
         var req = new CreateHomeworkHttpRequest { StudentId = "s1", TeacherId = TeacherId, Subject = 1, Title = "测试作业", ImagePaths = null, Comments = "" };
 
         var result = await InvokeCreateAsync(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeTrue();
         env.Data.Should().NotBeNull();
@@ -221,7 +165,7 @@ public class NormalHttpEndpointsTests
         var req = new SubmitHomeworkHttpRequest { StudentId = "s1", ImagePaths = null, Comments = "" };
 
         var result = await InvokeSubmitAsync(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED");
@@ -234,7 +178,7 @@ public class NormalHttpEndpointsTests
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync((HomeworkModel?)null);
 
         var result = await InvokeGetAsync(id, null, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
@@ -255,7 +199,7 @@ public class NormalHttpEndpointsTests
             .ReturnsAsync((HomeworkDetailModel?)null);
 
         var result = await InvokeGetAsync(id, "s1", _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
         var instructions = env.Data?.GetType().GetProperty("AssignmentInstructions")?.GetValue(env.Data);
 
         env.Success.Should().BeTrue();
@@ -275,7 +219,7 @@ public class NormalHttpEndpointsTests
             .ReturnsAsync((items, 1, statusCounts));
 
         var result = await InvokeGetTeacherTasksAsync(studentId, null, null, null, null, null, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
         var data = env.Data!;
         var dataType = data.GetType();
 
@@ -291,7 +235,7 @@ public class NormalHttpEndpointsTests
     public async Task GetTeacherTasksAsync_MissingStudentId_Returns_400_HOMEWORK_STUDENT_IDS_REQUIRED()
     {
         var result = await InvokeGetTeacherTasksAsync(" ", null, null, null, null, null, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_STUDENT_IDS_REQUIRED");
@@ -314,7 +258,7 @@ public class NormalHttpEndpointsTests
         });
 
         var result = await InvokeGetAsync(id, "s1", _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
         var data = env.Data!;
         var detail = data.GetType().GetProperty("Detail")!.GetValue(data)!;
 
@@ -331,7 +275,7 @@ public class NormalHttpEndpointsTests
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync((HomeworkModel?)null);
 
         var result = await InvokeDeleteAsync(id, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
@@ -345,7 +289,7 @@ public class NormalHttpEndpointsTests
 
         var req = new UpdateHomeworkHttpRequest { Title = "updated" };
         var result = await InvokeUpdateAsync(id, req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
@@ -359,7 +303,7 @@ public class NormalHttpEndpointsTests
 
         var req = new ReviewHomeworkHttpRequest { ReviewerId = "r1", Score = 90 };
         var result = await InvokeReviewAsync(id, req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
@@ -373,7 +317,7 @@ public class NormalHttpEndpointsTests
 
         var req = new LogHomeworkProcessHttpRequest { StudentId = "s1", Action = ProcessAction.Created };
         var result = await InvokeLogProcessAsync(id, req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
@@ -394,7 +338,7 @@ public class NormalHttpEndpointsTests
         };
 
         var result = await InvokeCreateAsync(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeTrue();
         env.Data.Should().NotBeNull();

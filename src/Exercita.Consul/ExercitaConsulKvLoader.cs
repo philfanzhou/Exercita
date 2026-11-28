@@ -19,7 +19,7 @@ public sealed class ExercitaConsulKvLoader
     public ExercitaConsulKvLoadResult Load()
     {
         var snapshot = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var prefixes = BuildPrefixes(_options).ToArray();
+        var prefixes = BuildPrefixes(_options);
 
         using var client = CreateClient();
         foreach (var prefix in prefixes)
@@ -83,12 +83,6 @@ public sealed class ExercitaConsulKvLoader
                 target[prefix ?? string.Empty] = element.GetString();
                 break;
 
-            case JsonValueKind.Number:
-            case JsonValueKind.True:
-            case JsonValueKind.False:
-                target[prefix ?? string.Empty] = element.GetRawText();
-                break;
-
             case JsonValueKind.Null:
                 target[prefix ?? string.Empty] = null;
                 break;
@@ -104,7 +98,7 @@ public sealed class ExercitaConsulKvLoader
         var requestUri = $"v1/kv/{prefix}?recurse=true";
         var maxRetries = Math.Max(1, _options.RetryCount);
 
-        for (var attempt = 1; attempt <= maxRetries; attempt++)
+        for (var attempt = 1; ; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
             if (!string.IsNullOrWhiteSpace(_options.Token))
@@ -152,8 +146,6 @@ public sealed class ExercitaConsulKvLoader
                 Thread.Sleep(250 * attempt);
             }
         }
-
-        throw new InvalidOperationException($"Failed to load Consul KV prefix: {prefix}");
     }
 
     private HttpClient CreateClient()

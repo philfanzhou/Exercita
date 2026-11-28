@@ -25,7 +25,7 @@ public static class ExercitaConsulConfigurationExtensions
             });
         }
 
-        var cacheService = new ExercitaConsulCacheService(options.CacheDirectory, $"{options.Host}:{options.Port}");
+        using var cacheService = new ExercitaConsulCacheService(options.CacheDirectory, $"{options.Host}:{options.Port}");
         try
         {
             var result = new ExercitaConsulKvLoader(options).Load();
@@ -74,17 +74,12 @@ public static class ExercitaConsulConfigurationExtensions
                 $"Consul KV fallback: Source=AppSettings, CacheDirectory={options.CacheDirectory}, Error={StartupDiagnosticsFormatter.SummarizeError(ex.Message)}");
             return builder;
         }
-        finally
-        {
-            cacheService.Dispose();
-        }
     }
 
     public static IServiceCollection AddExercitaConsulDiscovery(
         this IServiceCollection services,
         IConfiguration config)
     {
-        _ = config;
         services.AddSingleton(ExercitaConsulRuntimeState.Instance);
         services.AddConsulDiscoveryClient();
         return services;

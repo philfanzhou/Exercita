@@ -1,17 +1,12 @@
-using System;
-using System.Collections.Generic;
 using System.Reflection;
-using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Exercita.Domain.Models;
 using Exercita.Domain.Repositories;
 using Exercita.Domain.Services;
 using Exercita.Service;
-using Xunit;
 
 namespace Exercita.Service.Tests;
 
@@ -76,49 +71,6 @@ public class PeriodicCheckInEndpointsTests
             null, new object[] { homeworkId, studentId, service })!)!;
     }
 
-    private static Envelope ExtractEnvelope(IResult result)
-    {
-        var resultType = result.GetType();
-        object? inner = null;
-
-        var valueProperty = resultType.GetProperty("Value") ?? resultType.GetProperty("ResponseValue");
-        if (valueProperty != null)
-            inner = valueProperty.GetValue(result);
-
-        if (inner == null)
-        {
-            foreach (var prop in resultType.GetProperties())
-            {
-                var val = prop.GetValue(result);
-                if (val != null && val.GetType().GetProperties().Any(p => p.Name == "success"))
-                {
-                    inner = val;
-                    break;
-                }
-            }
-        }
-
-        if (inner == null)
-            throw new InvalidOperationException($"Cannot extract envelope from {resultType.Name}");
-
-        var type = inner.GetType();
-        return new Envelope
-        {
-            Success = (bool?)type.GetProperty("success")?.GetValue(inner),
-            ErrorCode = (string?)type.GetProperty("errorCode")?.GetValue(inner),
-            Message = (string?)type.GetProperty("message")?.GetValue(inner),
-            Data = type.GetProperty("data")?.GetValue(inner),
-        };
-    }
-
-    private sealed class Envelope
-    {
-        public bool? Success { get; set; }
-        public string? ErrorCode { get; set; }
-        public string? Message { get; set; }
-        public object? Data { get; set; }
-    }
-
     private static DateOnly Today(int offset = 0)
         => DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(offset)).Date);
 
@@ -137,7 +89,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeCreatePeriodic(request, _domainService);
-        var envelope = ExtractEnvelope(result);
+        var envelope = ResponseEnvelope.Read(result);
 
         envelope.Success.Should().BeFalse();
         envelope.ErrorCode.Should().Be("HOMEWORK_TEACHER_ID_REQUIRED");
@@ -162,7 +114,7 @@ public class PeriodicCheckInEndpointsTests
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
-        ExtractEnvelope(result).ErrorCode.Should().Be("HOMEWORK_SINGLE_STUDENT_REQUIRED");
+        ResponseEnvelope.Read(result).ErrorCode.Should().Be("HOMEWORK_SINGLE_STUDENT_REQUIRED");
         _mockHomeworkRepo.Verify(repository => repository.AddAsync(It.IsAny<HomeworkModel>()), Times.Never);
         _mockUow.Verify(unitOfWork => unitOfWork.SaveChangesAsync(), Times.Never);
     }
@@ -199,7 +151,7 @@ public class PeriodicCheckInEndpointsTests
     {
         var result = await InvokeGetStudentCalendarForTeacher(
             Guid.NewGuid(), Guid.Empty, _domainService);
-        var envelope = ExtractEnvelope(result);
+        var envelope = ResponseEnvelope.Read(result);
 
         envelope.Success.Should().BeFalse();
         envelope.ErrorCode.Should().Be("HOMEWORK_STUDENT_IDS_REQUIRED");
@@ -293,7 +245,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeDailySubmit(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED");
@@ -311,7 +263,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeDailySubmit(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED");
@@ -332,7 +284,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeDailySubmit(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_INVALID_IMAGE_COUNT");
@@ -351,7 +303,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeDailySubmit(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_INVALID_TIMEZONE");
@@ -370,7 +322,7 @@ public class PeriodicCheckInEndpointsTests
         };
 
         var result = await InvokeDailySubmit(req, _domainService);
-        var env = ExtractEnvelope(result);
+        var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_INVALID_TIMEZONE");
@@ -445,7 +397,7 @@ public class PeriodicCheckInEndpointsTests
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
-        ExtractEnvelope(result).ErrorCode.Should().Be("HOMEWORK_INVALID_IMAGE_PATH");
+        ResponseEnvelope.Read(result).ErrorCode.Should().Be("HOMEWORK_INVALID_IMAGE_PATH");
         _mockDailySubRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkDailySubmissionModel>()), Times.Never);
         _mockDailySubRepo.Verify(x => x.UpdateAsync(It.IsAny<HomeworkDailySubmissionModel>()), Times.Never);
     }

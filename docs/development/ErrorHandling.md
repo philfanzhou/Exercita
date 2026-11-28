@@ -1,6 +1,6 @@
 # 错误处理规范
 
-> 协议策略（ADR-003）：homework 为 **WebAPI-Only**。gRPC 已于 2026-07-12 下线，所有错误处理统一走 HTTP 状态码 + problem-details 风格。
+> 协议策略（ADR-003）：Exercita 为 **WebAPI-Only**。gRPC 已于 2026-07-12 下线，所有错误处理统一走 HTTP 状态码 + problem-details 风格。
 
 ## HTTP 错误处理
 

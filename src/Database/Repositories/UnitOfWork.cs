@@ -1,5 +1,6 @@
-using System.Threading.Tasks;
 using Exercita.Domain.Repositories;
+using Exercita.Domain.Services;
+using Microsoft.EntityFrameworkCore;
 
 namespace Exercita.Database.Repositories;
 
@@ -14,10 +15,13 @@ public class UnitOfWork : IUnitOfWork
 
     public async Task<int> SaveChangesAsync()
     {
-        try { return await _dbContext.SaveChangesAsync(); }
-        catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
+        try
         {
-            throw new Exercita.Domain.Services.HomeworkValidationException(
+            return await _dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new HomeworkValidationException(
                 "HOMEWORK_CONFLICT", "Homework changed; reload before trying again");
         }
     }
