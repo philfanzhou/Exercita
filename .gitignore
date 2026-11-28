@@ -1,0 +1,13 @@
+bin/
+obj/
+TestResults/
+publish/
+data/
+.vs/
+*.user
+*.suo
+*.log
+.env
+.env.*
+*.pfx
+*.key

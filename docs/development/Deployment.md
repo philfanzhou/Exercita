@@ -1,0 +1,40 @@
+# Deployment
+
+The Host serves HTTP/1 on port 5009. A trusted portal handles authentication, authorization and caller identity. Keep the Host on an internal network.
+
+## Container
+
+From the repository root:
+
+```bash
+docker build -f src/Host/Dockerfile -t exercita:local .
+# Export a connection string reachable from the container, or configure Consul.
+export ConnectionStrings__Default='Host=postgres.example.internal;Database=exercita_dev;Username=exercita;Password=YOUR_DB_PASSWORD'
+./start.sh
+curl --fail http://127.0.0.1:5009/
+```
+
+The helper creates a container named `exercita` and publishes to loopback by default. Set `BIND_ADDRESS` to a trusted interface and `PORT` to the desired host port for cross-host access. Set `IMAGE_NAME` to select a previously built image or a published GHCR digest. Supply a distinct `CONTAINER_NAME` and available port when running an isolated rehearsal. Docker reports an error if the name or port is already occupied.
+
+## Configuration
+
+| Setting | Purpose |
+| --- | --- |
+| `CONSUL_HTTP_ADDR`, `CONSUL_TOKEN` | Consul address (host:port) and optional ACL token. Consul KV is read during startup. |
+| `CONSUL_KV_PREFIX` | Shared configuration prefix, default `config/ruoyu`. The Host reads KV without registering in the service catalog. |
+| `CONSUL_CACHE_DIR` | Local Consul cache, default `./data/consul`. Protect the directory when persisting it. |
+| `PostgreSql:Host/Port/Username/Password`, `Database:Name` | Shared PostgreSQL credentials and service-owned database name. The existing default name is `ruoyu_study_homework`. |
+| `ConnectionStrings__Default` | Fallback PostgreSQL connection string when shared settings are unavailable. |
+| `StudentService__Url` | Reachable Student HTTP endpoint for durable cleanup of removed assignment images. |
+| `HomeworkService:Url` | Endpoint configured on the calling portals. The service listens on port 5009 inside its container. |
+
+In the Study deployment, shared settings come from `config/ruoyu/shared.json` and endpoint configuration from `config/ruoyu/service-endpoints.json`. The existing Consul identity and log label are `Ruoyu.Study.Homework`. Retain the same credentials, database, cache and consumer endpoint when replacing the legacy binary. Restart affected portals if their startup configuration changes.
+
+## Existing data
+
+The startup initializer applies the existing Homework schema and upgrade logic. Keep the normal database backup and restore procedure for upgrades.
+
+- The annotation upgrade copies the current revision document into the annotation, populates its edit token and last teacher, then removes the superseded revision table and pointer columns.
+- The grading upgrade adds the grading type, maximum score and grade value. Historical normal assignments default to points out of 100, with existing scores copied to the new value. The legacy score column is retained.
+- The historical storage-reference snapshot cleanup still runs. The regression suite exercises the old schema and repeated initialization.
+- For assignment images, see [attachment storage and rollout](../database/tables/homework_attachment.md#upgrade-and-rollout). Validate Host readiness before switching caller traffic.

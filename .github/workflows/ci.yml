@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: true
+
+jobs:
+  build-and-test:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: exercita-ci
+          POSTGRES_DB: exercita_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore src/Exercita.sln
+
+      - name: Build
+        run: dotnet build src/Exercita.sln --configuration Release --no-restore
+
+      - name: Run all tests with PostgreSQL
+        env:
+          HOMEWORK_REFERENCE_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=exercita-ci
+        run: dotnet test src/Exercita.sln --configuration Release --no-build
+
+  container-build:
+    name: Container image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: exercita-ci
+          POSTGRES_DB: exercita_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Builds the release image exactly as release.yml does, without pushing,
+      # so a broken Dockerfile fails the pull request instead of a release.
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Host/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: exercita:ci
+
+      - name: Start the built image and check HTTP readiness
+        env:
+          ConnectionStrings__Default: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=exercita_ci;Username=postgres;Password=exercita-ci
+        run: |
+          docker run -d --name exercita-smoke --network host \
+            -e ConnectionStrings__Default -e CONSUL_HTTP_ADDR=127.0.0.1:1 \
+            -e CONSUL_RETRY_COUNT=1 exercita:ci
+          trap 'docker logs exercita-smoke; docker rm -f exercita-smoke >/dev/null' EXIT
+          for attempt in {1..60}; do
+            if [[ "$(curl -s -o /tmp/exercita-root -w '%{http_code}' http://127.0.0.1:5009/)" == 200 ]]; then
+              grep -Fx 'Homework WebAPI host is running.' /tmp/exercita-root
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
