@@ -43,9 +43,4 @@ public static class HomeworkHttpResponse
     public static IResult Conflict(string errorCode, string message)
         => Results.Json(new { success = false, errorCode, message }, statusCode: (int)HttpStatusCode.Conflict);
 
-    /// <summary>
-    /// 500 Internal Server Error。
-    /// </summary>
-    public static IResult Internal(string message)
-        => Results.Json(new { success = false, errorCode = "HOMEWORK_INTERNAL", message }, statusCode: (int)HttpStatusCode.InternalServerError);
 }

@@ -1,8 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.CommandLine;
 using Microsoft.Extensions.Configuration.EnvironmentVariables;
-using Microsoft.Extensions.DependencyInjection;
-using Steeltoe.Discovery.Consul;
 
 namespace Exercita.Consul;
 
@@ -74,15 +72,6 @@ public static class ExercitaConsulConfigurationExtensions
                 $"Consul KV fallback: Source=AppSettings, CacheDirectory={options.CacheDirectory}, Error={StartupDiagnosticsFormatter.SummarizeError(ex.Message)}");
             return builder;
         }
-    }
-
-    public static IServiceCollection AddExercitaConsulDiscovery(
-        this IServiceCollection services,
-        IConfiguration config)
-    {
-        services.AddSingleton(ExercitaConsulRuntimeState.Instance);
-        services.AddConsulDiscoveryClient();
-        return services;
     }
 
     public static void ApplySnapshotWithExpectedPrecedence(

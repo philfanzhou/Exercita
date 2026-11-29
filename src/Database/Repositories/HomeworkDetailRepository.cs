@@ -47,13 +47,4 @@ public class HomeworkDetailRepository : IHomeworkDetailRepository
         return true;
     }
 
-    public async Task<bool> DeleteByHomeworkIdAsync(Guid homeworkId)
-    {
-        var entity = await _dbContext.HomeworkDetails
-            .FirstOrDefaultAsync(d => d.HomeworkId == homeworkId);
-        if (entity == null) return false;
-
-        _dbContext.HomeworkDetails.Remove(entity);
-        return true;
-    }
 }

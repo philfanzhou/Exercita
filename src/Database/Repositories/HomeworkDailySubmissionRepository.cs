@@ -40,26 +40,6 @@ public class HomeworkDailySubmissionRepository : IHomeworkDailySubmissionReposit
         return entities.Adapt<List<HomeworkDailySubmissionModel>>();
     }
 
-    public async Task<List<HomeworkDailySubmissionModel>> GetByHomeworkIdsAndStudentAsync(List<Guid> homeworkIds, Guid studentId)
-    {
-        var entities = await _dbContext.HomeworkDailySubmissions
-            .Where(e => homeworkIds.Contains(e.HomeworkId) && e.StudentId == studentId)
-            .OrderBy(e => e.SubDate)
-            .ToListAsync();
-        return entities.Adapt<List<HomeworkDailySubmissionModel>>();
-    }
-
-    public async Task<List<HomeworkDailySubmissionModel>> GetByHomeworkIdsAsync(List<Guid> homeworkIds)
-    {
-        if (homeworkIds.Count == 0) return new List<HomeworkDailySubmissionModel>();
-
-        var entities = await _dbContext.HomeworkDailySubmissions
-            .Where(e => homeworkIds.Contains(e.HomeworkId))
-            .OrderBy(e => e.StudentId).ThenBy(e => e.SubDate)
-            .ToListAsync();
-        return entities.Adapt<List<HomeworkDailySubmissionModel>>();
-    }
-
     public async Task AddAsync(HomeworkDailySubmissionModel model)
     {
         var entity = model.Adapt<HomeworkDailySubmissionEntity>();

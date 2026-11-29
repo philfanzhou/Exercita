@@ -7,7 +7,6 @@ public interface IHomeworkRepository
     Task AddAsync(HomeworkModel entity);
     Task<HomeworkModel?> GetByIdAsync(Guid id);
     Task<bool> UpdateAsync(HomeworkModel model);
-    void Remove(HomeworkModel entity);
     Task<(List<HomeworkModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetListAsync(
         string studentId, int subject, int status, int page, int size, HomeworkDateRange range);
 
