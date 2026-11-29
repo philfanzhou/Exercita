@@ -24,10 +24,10 @@ HTTP 端点（NormalHttpEndpoints / PeriodicCheckInEndpoints / 所有未来功�
 | `404 Not Found` | `HOMEWORK_NOT_FOUND` | 作业不存在 |
 | `404 Not Found` | `HOMEWORK_DETAIL_NOT_FOUND` | 作业无 detail |
 | `409 Conflict` | `HOMEWORK_ALREADY_REVIEWED` | 已批阅的作业重复提交 |
-| `500 Internal Server Error` | `HOMEWORK_INTERNAL` | 数据库异常等内部错误 |
+| `500 Internal Server Error` | — | 未处理的异常：没有统一的错误信封，由 ASP.NET Core 返回默认的 500 响应 |
 
 > 统一响应信封 helper：`HomeworkHttpResponse`（`Ok` / `BadRequest` / `Forbidden` / `NotFound` /
-> `Conflict` / `Internal`）。NormalHttpEndpoints 全部 9 端点 + PeriodicCheckInEndpoints 5 端点已接入。
+> `Conflict`），由 NormalHttpEndpoints 的端点使用；PeriodicCheckInEndpoints 以相同结构的信封直接返回。
 
 错误响应采用 problem-details 风格：
 

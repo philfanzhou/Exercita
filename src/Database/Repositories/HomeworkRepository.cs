@@ -56,20 +56,6 @@ public class HomeworkRepository : IHomeworkRepository
         return true;
     }
 
-    public void Remove(HomeworkModel model)
-    {
-        var tracked = _dbContext.Homeworks.Local.FirstOrDefault(e => e.Id == model.Id);
-        if (tracked != null)
-        {
-            _dbContext.Homeworks.Remove(tracked);
-        }
-        else
-        {
-            var entity = model.Adapt<HomeworkEntity>();
-            _dbContext.Homeworks.Remove(entity);
-        }
-    }
-
     public async Task<(List<HomeworkModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetListAsync(
         string studentId, int subject, int status, int page, int size, HomeworkDateRange range)
     {

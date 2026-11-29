@@ -244,24 +244,10 @@ public class HomeworkRepositoryBatchTests : IDisposable
         var representative = rows[0].Adapt<HomeworkModel>();
         var siblings = await _repository.GetSiblingsByBatchAsync(representative);
 
-        var dailyRepository = new Mock<IHomeworkDailySubmissionRepository>();
-        dailyRepository
-            .Setup(repository => repository.GetByHomeworkIdsAsync(It.IsAny<List<Guid>>()))
-            .ReturnsAsync(new List<HomeworkDailySubmissionModel>());
-        var domainService = new HomeworkDomainService(
-            _repository,
-            Mock.Of<IHomeworkDetailRepository>(),
-            Mock.Of<IHomeworkProcessLogRepository>(),
-            dailyRepository.Object,
-            Mock.Of<IUnitOfWork>(),
-            Mock.Of<ILogger<HomeworkDomainService>>());
-        var progress = await domainService.GetStudentsProgressAsync(representative.Id, teacherId);
-
         totalCount.Should().Be(1);
         batches.Should().ContainSingle();
         batches[0].StudentCount.Should().Be(3);
         siblings.Should().HaveCount(3);
-        progress.Should().HaveCount(3);
     }
 
     [Fact]

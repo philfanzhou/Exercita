@@ -6,5 +6,4 @@ public interface IHomeworkProcessLogRepository
 {
     Task AddAsync(HomeworkProcessLogModel model);
     Task<List<HomeworkProcessLogModel>> GetByHomeworkIdAsync(Guid homeworkId);
-    Task RemoveByHomeworkIdAsync(Guid homeworkId);
 }

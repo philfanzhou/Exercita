@@ -30,11 +30,4 @@ public class HomeworkProcessLogRepository : IHomeworkProcessLogRepository
         return entities.Adapt<List<HomeworkProcessLogModel>>();
     }
 
-    public async Task RemoveByHomeworkIdAsync(Guid homeworkId)
-    {
-        var entities = await _dbContext.HomeworkProcessLogs
-            .Where(l => l.HomeworkId == homeworkId)
-            .ToListAsync();
-        _dbContext.HomeworkProcessLogs.RemoveRange(entities);
-    }
 }

@@ -210,34 +210,6 @@ public partial class HomeworkDomainService
         return submission;
     }
 
-    public async Task<List<StudentProgressModel>> GetStudentsProgressAsync(Guid homeworkId, Guid teacherId)
-    {
-        var homework = await GetCheckInAsync(homeworkId);
-
-        // PeriodicCheckIn stores one Homework row per student and aggregates the complete batch.
-        // BatchId is preferred; legacy rows use the full task configuration signature.
-        var siblings = await _homework.GetSiblingsByBatchAsync(homework);
-        var siblingHomeworkIds = siblings.Select(h => h.Id).Distinct().ToList();
-
-        var submissions = await _dailySubmissions.GetByHomeworkIdsAsync(siblingHomeworkIds);
-        var submissionsByStudent = submissions.ToLookup(s => s.StudentId);
-
-        var periodDays = homework.PeriodDays ?? 0;
-        var result = new List<StudentProgressModel>();
-        var seenStudentIds = new HashSet<Guid>();
-
-        foreach (var sibling in siblings)
-        {
-            if (!Guid.TryParse(sibling.StudentId, out var studentGuid)
-                || !seenStudentIds.Add(studentGuid))
-                continue;
-
-            result.Add(SummarizeProgress(studentGuid, periodDays, submissionsByStudent[studentGuid]));
-        }
-
-        return result;
-    }
-
     public async Task<List<StudentProgressModel>> GetStudentProgressAsync(
         Guid homeworkId, Guid studentId)
     {

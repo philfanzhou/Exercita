@@ -7,5 +7,4 @@ public interface IHomeworkDetailRepository
     Task AddAsync(HomeworkDetailModel model);
     Task<HomeworkDetailModel?> GetByHomeworkIdAsync(Guid homeworkId);
     Task<bool> UpdateAsync(HomeworkDetailModel model);
-    Task<bool> DeleteByHomeworkIdAsync(Guid homeworkId);
 }
