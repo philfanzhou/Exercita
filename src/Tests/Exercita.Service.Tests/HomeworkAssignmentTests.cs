@@ -237,6 +237,16 @@ public class HomeworkAssignmentTests : IDisposable
     }
 
     [Fact]
+    public async Task Edit_ValidatesTheNewStartAgainstTheRetainedPeriod()
+    {
+        var homework = await Create("PeriodicCheckIn");
+        var edit = () => Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, StartDate = DateOnly.MaxValue });
+
+        await edit.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_INVALID_DATE");
+        (await new HomeworkRepository(_db).GetByIdAsync(homework.Id))!.StartDate.Should().Be(homework.StartDate);
+    }
+
+    [Fact]
     public async Task CheckIn_WithSubmissionRejectsWindowChangesBeforeReplacingAttachments()
     {
         var homework = await Create("PeriodicCheckIn");

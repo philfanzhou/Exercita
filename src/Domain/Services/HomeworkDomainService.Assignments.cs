@@ -74,6 +74,8 @@ public partial class HomeworkDomainService
                 throw new HomeworkValidationException("HOMEWORK_INVALID_DATE", "Check-in window is invalid");
             if (await HasSubmissionsAsync(homework))
                 throw new HomeworkValidationException("HOMEWORK_WINDOW_LOCKED", "A submitted check-in window cannot be changed");
+            var start = update.StartDate ?? homework.StartDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
+            CheckInWindowEnd(start, update.PeriodDays ?? homework.PeriodDays ?? 0);
         }
         if (update.Title != null) homework.Title = update.Title.Trim();
         if (update.AssignmentInstructions != null) homework.AssignmentInstructions = instructions;
