@@ -539,6 +539,30 @@ public class PeriodicCheckInDomainServiceTests
     #region GetCalendarAsync
 
     [Fact]
+    public async Task GetCalendarAsync_IncludesTheLastDayOfTheCalendar()
+    {
+        var id = Guid.NewGuid();
+        var student = Guid.NewGuid();
+        var homework = SetupOpenCheckIn(id, student);
+        homework.StartDate = DateOnly.MaxValue.AddDays(-1);
+        homework.PeriodDays = 2;
+        _mockDailySubRepo.Setup(repo => repo.GetByHomeworkAndStudentAsync(id, student)).ReturnsAsync([]);
+
+        var calendar = await _service.GetCalendarAsync(id, student);
+
+        calendar.Submissions.Select(entry => entry.Date).Should().Equal(DateOnly.MaxValue.AddDays(-1), DateOnly.MaxValue);
+    }
+
+    [Fact]
+    public async Task CreatePeriodicTaskAsync_RejectsAnUnrepresentableWindowBeforeWriting()
+    {
+        var create = () => _service.CreatePeriodicTaskAsync(["student"], Guid.NewGuid(), 1, "Practice", 2, DateOnly.MaxValue);
+
+        await create.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_INVALID_DATE");
+        _mockHomeworkRepo.Verify(repo => repo.AddAsync(It.IsAny<HomeworkModel>()), Times.Never);
+    }
+
+    [Fact]
     public async Task GetCalendarAsync_ReturnsCorrectDayEntries()
     {
         var homeworkId = Guid.NewGuid();

@@ -5,6 +5,14 @@ namespace Exercita.Domain.Services;
 
 public partial class HomeworkDomainService
 {
+    private static DateOnly CheckInWindowEnd(DateOnly start, int periodDays)
+    {
+        var end = (long)start.DayNumber + periodDays - 1;
+        if (end < DateOnly.MinValue.DayNumber || end > DateOnly.MaxValue.DayNumber)
+            throw new HomeworkValidationException("HOMEWORK_INVALID_DATE", "Check-in window is outside the supported calendar");
+        return DateOnly.FromDayNumber((int)end);
+    }
+
     public async Task<List<Guid>> CreatePeriodicTaskAsync(
         List<string> studentIds, Guid teacherId, int subject,
         string? title, int periodDays, DateOnly startDate, string? assignmentInstructions = null,
@@ -25,6 +33,8 @@ public partial class HomeworkDomainService
 
         if (subject < 0 || subject > 9)
             throw new HomeworkValidationException("HOMEWORK_INVALID_SUBJECT", "Subject value invalid (valid: 0-9)");
+
+        CheckInWindowEnd(startDate, periodDays);
 
         var normalizedInstructions = NormalizeInstructions(assignmentInstructions);
 
@@ -106,11 +116,12 @@ public partial class HomeworkDomainService
 
         var startDate = homework.StartDate ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.Date);
         var periodDays = homework.PeriodDays ?? 0;
-        var windowEnd = startDate.AddDays(periodDays - 1);
+        var windowEnd = CheckInWindowEnd(startDate, periodDays);
 
         var entries = new List<CalendarDayEntry>();
-        for (var date = startDate; date <= windowEnd; date = date.AddDays(1))
+        for (var offset = 0; offset < periodDays; offset++)
         {
+            var date = startDate.AddDays(offset);
             var entry = new CalendarDayEntry { Date = date };
 
             if (submissionMap.TryGetValue(date, out var sub))
@@ -146,7 +157,7 @@ public partial class HomeworkDomainService
 
         var startDate = homework.StartDate ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.Date);
         var periodDays = homework.PeriodDays ?? 0;
-        var windowEnd = startDate.AddDays(periodDays - 1);
+        var windowEnd = CheckInWindowEnd(startDate, periodDays);
 
         if (subDate < startDate || subDate > windowEnd)
             throw new HomeworkValidationException("HOMEWORK_OUT_OF_RANGE", "Submission date is out of task range");
