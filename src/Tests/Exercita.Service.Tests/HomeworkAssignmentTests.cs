@@ -236,6 +236,22 @@ public class HomeworkAssignmentTests : IDisposable
         (await _db.Homeworks.CountAsync()).Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public async Task Edit_LegacyWindowRequiresPositiveDurationWhenChangingItsStart(int? retainedDays)
+    {
+        var homework = await Create("PeriodicCheckIn");
+        var row = await _db.Homeworks.SingleAsync();
+        row.PeriodDays = retainedDays;
+        await _db.SaveChangesAsync();
+        var start = new DateOnly(2026, 12, 1);
+
+        var editStart = () => Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, StartDate = start });
+        await editStart.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_INVALID_DATE");
+        (await Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, StartDate = start, PeriodDays = 2 })).Should().BeTrue();
+    }
+
     [Fact]
     public async Task Edit_ValidatesTheNewStartAgainstTheRetainedPeriod()
     {

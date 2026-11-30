@@ -70,12 +70,13 @@ public partial class HomeworkDomainService
         {
             if (homework.HomeworkType != HomeworkTypeConstants.PeriodicCheckIn)
                 throw new HomeworkValidationException("HOMEWORK_NOT_PERIODIC", "Only check-in tasks have a date window");
-            if (update.PeriodDays is <= 0 || update.StartDate == default(DateOnly))
+            var periodDays = update.PeriodDays ?? homework.PeriodDays ?? 0;
+            if (periodDays <= 0 || update.StartDate == default(DateOnly))
                 throw new HomeworkValidationException("HOMEWORK_INVALID_DATE", "Check-in window is invalid");
             if (await HasSubmissionsAsync(homework))
                 throw new HomeworkValidationException("HOMEWORK_WINDOW_LOCKED", "A submitted check-in window cannot be changed");
             var start = update.StartDate ?? homework.StartDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-            CheckInWindowEnd(start, update.PeriodDays ?? homework.PeriodDays ?? 0);
+            CheckInWindowEnd(start, periodDays);
         }
         if (update.Title != null) homework.Title = update.Title.Trim();
         if (update.AssignmentInstructions != null) homework.AssignmentInstructions = instructions;
