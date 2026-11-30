@@ -314,6 +314,7 @@ public partial class HomeworkDomainService
         if (size <= 0) size = 20;
         if (size > 100) size = 100;
 
+        ValidatePageOffset(page, size);
         return await _homework.GetPeriodicBatchesByTeacherAsync(teacherId, subject, page, size);
     }
 

@@ -10,6 +10,7 @@ HTTP 端点（NormalHttpEndpoints / PeriodicCheckInEndpoints / 所有未来功�
 | HTTP | errorCode | 触发场景 |
 |------|-----------|---------|
 | `400 Bad Request` | `HOMEWORK_STUDENT_IDS_REQUIRED` | 创建时 student_id(s) 为空 |
+| `400 Bad Request` | `HOMEWORK_INVALID_PAGINATION` | Homework, teacher task, periodic task or image-reference list offset exceeds Int32.MaxValue |
 | `400 Bad Request` | `HOMEWORK_INVALID_SUBJECT` | subject 越界（<0 或 >9）|
 | `400 Bad Request` | `HOMEWORK_INVALID_GRADE` | grade 越界（<0 或 >12）|
 | `400 Bad Request` | `HOMEWORK_IMAGE_OR_COMMENT_REQUIRED` | 提交时 image+备注同时为空 |

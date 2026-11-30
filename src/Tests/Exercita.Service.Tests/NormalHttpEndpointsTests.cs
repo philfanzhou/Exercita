@@ -210,8 +210,10 @@ public class NormalHttpEndpointsTests
         instructions.Should().Be("每天上传练习照片");
     }
 
-    [Fact]
-    public async Task GetTeacherTasksAsync_ReturnsStatusCountsBesideItemsAndPageMeta()
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(int.MaxValue, 107374183)]
+    public async Task GetTeacherTasksAsync_ReturnsStatusCountsBesideItemsAndPageMeta(int totalCount, int expectedPages)
     {
         var studentId = Guid.NewGuid().ToString();
         var items = new List<TeacherTaskSummaryModel>
@@ -220,7 +222,7 @@ public class NormalHttpEndpointsTests
         };
         var statusCounts = new Dictionary<int, int> { [2] = 1 };
         _mockHomeworkRepo.Setup(repository => repository.GetStudentTasksAsync(studentId, 0, 0, null, 1, 20))
-            .ReturnsAsync((items, 1, statusCounts));
+            .ReturnsAsync((items, totalCount, statusCounts));
 
         var result = await InvokeGetTeacherTasksAsync(studentId, null, null, null, null, null, _domainService);
         var env = ResponseEnvelope.Read(result);
@@ -232,7 +234,26 @@ public class NormalHttpEndpointsTests
         counts.Should().BeEquivalentTo(statusCounts,
             "the count a status-filtered query would total rides along with the unfiltered page");
         var pageMeta = dataType.GetProperty("pageMeta")!.GetValue(data)!;
-        pageMeta.GetType().GetProperty("totalCount")!.GetValue(pageMeta).Should().Be(1);
+        pageMeta.GetType().GetProperty("totalCount")!.GetValue(pageMeta).Should().Be(totalCount);
+        pageMeta.GetType().GetProperty("totalPages")!.GetValue(pageMeta).Should().Be(expectedPages);
+    }
+
+    [Fact]
+    public async Task ListEndpointsRejectOffsetsThatWouldWrapBackToTheFirstPage()
+    {
+        // With two rows per page the offset is 2^32 - 4, which wraps to -4 in Int32.
+        var tasks = await InvokeGetTeacherTasksAsync("student", null, null, null, int.MaxValue, 2, _domainService);
+        var imagesMethod = typeof(NormalHttpEndpoints).GetMethod("GetImageReferencesAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var images = await (Task<IResult>)imagesMethod.Invoke(null, new object[] { int.MaxValue, 2, _domainService })!;
+        var periodicMethod = typeof(PeriodicCheckInEndpoints).GetMethod("GetTeacherPeriodicTasks", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var periodic = await (Task<IResult>)periodicMethod.Invoke(null, new object?[] { Guid.NewGuid(), null, int.MaxValue, 2, _domainService })!;
+        foreach (var result in new[] { tasks, images, periodic })
+        {
+            var envelope = ResponseEnvelope.Read(result);
+            envelope.StatusCode.Should().Be(400);
+            envelope.ErrorCode.Should().Be("HOMEWORK_INVALID_PAGINATION");
+        }
+        _mockHomeworkRepo.VerifyNoOtherCalls();
     }
 
     [Fact]

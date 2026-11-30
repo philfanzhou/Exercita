@@ -205,7 +205,7 @@ public static class NormalHttpEndpoints
                 createdFrom,
                 createdBefore);
 
-            var totalPages = (totalCount + normalizedSize - 1) / normalizedSize;
+            var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, normalizedSize);
 
             return HomeworkHttpResponse.Ok(new
             {
@@ -359,23 +359,30 @@ public static class NormalHttpEndpoints
         if (string.IsNullOrWhiteSpace(studentId))
             return HomeworkHttpResponse.BadRequest("HOMEWORK_STUDENT_IDS_REQUIRED", "请选择学生");
 
-        var (items, totalCount, statusCounts) = await service.GetStudentTasksAsync(
-            studentId,
-            subject ?? 0,
-            status ?? 0,
-            homeworkType,
-            normalizedPage,
-            normalizedSize);
-        var totalPages = (totalCount + normalizedSize - 1) / normalizedSize;
-        return HomeworkHttpResponse.Ok(new
+        try
         {
-            items,
-            // Normal rows grouped by status before the status filter; a PeriodicCheckIn batch has
-            // no status and never appears here. Consumers can read counts[status] instead of
-            // re-querying with status&page=1&size=1 just for pageMeta.totalCount.
-            statusCounts,
-            pageMeta = new { page = normalizedPage, size = normalizedSize, totalCount, totalPages },
-        });
+            var (items, totalCount, statusCounts) = await service.GetStudentTasksAsync(
+                studentId,
+                subject ?? 0,
+                status ?? 0,
+                homeworkType,
+                normalizedPage,
+                normalizedSize);
+            var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, normalizedSize);
+            return HomeworkHttpResponse.Ok(new
+            {
+                items,
+                // Normal rows grouped by status before the status filter; a PeriodicCheckIn batch has
+                // no status and never appears here. Consumers can read counts[status] instead of
+                // re-querying with status&page=1&size=1 just for pageMeta.totalCount.
+                statusCounts,
+                pageMeta = new { page = normalizedPage, size = normalizedSize, totalCount, totalPages },
+            });
+        }
+        catch (HomeworkValidationException ex)
+        {
+            return MapDomainError(ex);
+        }
     }
 
     private static async Task<IResult> GetImageReferencesAsync(
@@ -385,7 +392,14 @@ public static class NormalHttpEndpoints
     {
         var normalizedPage = page is null or <= 0 ? 1 : page.Value;
         var normalizedSize = size is null or <= 0 ? 500 : Math.Min(size.Value, 1000);
-        var (paths, hasMore) = await service.GetImageReferencesAsync(normalizedPage, normalizedSize);
-        return HomeworkHttpResponse.Ok(new { paths, page = normalizedPage, size = normalizedSize, hasMore });
+        try
+        {
+            var (paths, hasMore) = await service.GetImageReferencesAsync(normalizedPage, normalizedSize);
+            return HomeworkHttpResponse.Ok(new { paths, page = normalizedPage, size = normalizedSize, hasMore });
+        }
+        catch (HomeworkValidationException ex)
+        {
+            return MapDomainError(ex);
+        }
     }
 }
