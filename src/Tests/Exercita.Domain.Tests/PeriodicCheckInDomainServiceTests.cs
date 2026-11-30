@@ -1012,41 +1012,6 @@ public class PeriodicCheckInDomainServiceTests
 
     #endregion
 
-    #region GetTeacherPeriodicTasksAsync
-
-    [Fact]
-    public async Task GetTeacherPeriodicTasksAsync_ReturnsOnlyCurrentTeacherTasks()
-    {
-        var teacherId = Guid.NewGuid();
-        var summaries = new List<PeriodicBatchSummaryModel>
-        {
-            new() { RepresentativeHomeworkId = Guid.NewGuid(), Title = "Batch1", StudentCount = 3 },
-            new() { RepresentativeHomeworkId = Guid.NewGuid(), Title = "Batch2", StudentCount = 5 },
-        };
-        _mockHomeworkRepo.Setup(x => x.GetPeriodicBatchesByTeacherAsync(teacherId, 0, 1, 20))
-            .ReturnsAsync((summaries, 2));
-
-        var (items, total) = await _service.GetTeacherPeriodicTasksAsync(teacherId, 0, 1, 20);
-
-        items.Should().HaveCount(2);
-        items.Should().BeEquivalentTo(summaries);
-        total.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task GetTeacherPeriodicTasksAsync_InvalidPage_NormalizesToPage1()
-    {
-        var teacherId = Guid.NewGuid();
-        _mockHomeworkRepo.Setup(x => x.GetPeriodicBatchesByTeacherAsync(teacherId, 0, 1, 20))
-            .ReturnsAsync((new List<PeriodicBatchSummaryModel>(), 0));
-
-        var (items, _) = await _service.GetTeacherPeriodicTasksAsync(teacherId, 0, -1, 20);
-
-        items.Should().BeEmpty();
-    }
-
-    #endregion
-
     #region CreatePeriodicTaskAsync — batch id assignment
 
     [Fact]

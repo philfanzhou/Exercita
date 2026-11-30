@@ -42,9 +42,9 @@
 
 ### HomeworkDomainServiceTests + HomeworkDomainServiceAdditionalTests
 
-覆盖 `HomeworkDomainService` 的 Normal 9 个方法：
+覆盖 `HomeworkDomainService` 的 Normal 7 个方法：
 - CreateHomework / GetHomework / GetHomeworkList / UpdateHomework / DeleteHomework
-- SubmitHomework / ReviewHomework / LogHomeworkProcess / GetHomeworkProcessHistory
+- SubmitHomework / ReviewHomework
 
 ### PeriodicCheckInDomainServiceTests
 

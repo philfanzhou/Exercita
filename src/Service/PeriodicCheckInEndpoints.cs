@@ -18,7 +18,6 @@ public static class PeriodicCheckInEndpoints
         admin.MapPost("/periodic", CreatePeriodicTask);
         admin.MapGet("/{id:guid}/students-progress", GetStudentsProgress);
         admin.MapGet("/{id:guid}/student-calendar", GetStudentCalendarForTeacher);
-        admin.MapGet("/teacher/periodic-tasks", GetTeacherPeriodicTasks);
 
         student.MapGet("/{id:guid}/calendar", GetCalendar);
         student.MapPost("/{id:guid}/daily-submit", DailySubmit);
@@ -50,64 +49,6 @@ public static class PeriodicCheckInEndpoints
                 request.AssignmentInstructions, request.Id, request.Attachments);
 
             return Results.Ok(new { homework_ids = homeworkIds.ConvertAll(id => id.ToString()) });
-        }
-        catch (HomeworkValidationException ex)
-        {
-            return MapDomainException(ex);
-        }
-    }
-
-    /// <summary>
-    /// Returns PeriodicCheckIn task batches for the teacher identifier injected by the trusted BFF.
-    /// One batch represents one assignment request rather than one list item per student.
-    /// </summary>
-    private static async Task<IResult> GetTeacherPeriodicTasks(
-        [FromQuery] Guid teacherId,
-        [FromQuery] int? subject,
-        [FromQuery] int? page,
-        [FromQuery] int? size,
-        HomeworkDomainService service)
-    {
-        if (teacherId == Guid.Empty)
-            return Results.BadRequest(new { success = false, message = "Teacher ID is required", errorCode = "HOMEWORK_TEACHER_ID_REQUIRED" });
-
-        var resolvedSize = size is > 0 and <= 100 ? size.Value : 20;
-        var resolvedPage = page ?? 1;
-
-        try
-        {
-            var (items, totalCount) = await service.GetTeacherPeriodicTasksAsync(
-                teacherId, subject ?? 0, resolvedPage, resolvedSize);
-
-            var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, resolvedSize);
-
-            return Results.Ok(new
-            {
-                success = true,
-                data = new
-                {
-                    items = items.ConvertAll(b => new
-                    {
-                        batchId = b.BatchId?.ToString(),
-                        representativeHomeworkId = b.RepresentativeHomeworkId.ToString(),
-                        title = b.Title,
-                        subject = b.Subject,
-                        startDate = b.StartDate.ToString("yyyy-MM-dd"),
-                        periodDays = b.PeriodDays,
-                        createdAt = b.CreatedAt.ToString("O"),
-                        assignedAt = (b.AssignedAt ?? b.CreatedAt).ToString("O"),
-                        studentCount = b.StudentCount,
-                        homeworkType = b.HomeworkType,
-                    }),
-                    pageMeta = new
-                    {
-                        page = resolvedPage,
-                        size = resolvedSize,
-                        totalCount,
-                        totalPages,
-                    },
-                },
-            });
         }
         catch (HomeworkValidationException ex)
         {
