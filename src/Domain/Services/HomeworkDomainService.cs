@@ -187,8 +187,7 @@ public partial class HomeworkDomainService
         if (size > 100) size = 100;
 
         var range = HomeworkDateRange.Create(createdFrom, createdBefore);
-        if ((long)(page - 1) * size > int.MaxValue)
-            throw new HomeworkValidationException("HOMEWORK_INVALID_PAGINATION", "Pagination offset is too large.");
+        ValidatePageOffset(page, size);
         return await _homework.GetListAsync(studentId, subject, status, page, size, range);
     }
 
@@ -224,6 +223,7 @@ public partial class HomeworkDomainService
         if (size <= 0) size = 20;
         if (size > 100) size = 100;
 
+        ValidatePageOffset(page, size);
         return await _homework.GetStudentTasksAsync(
             studentId.Trim(), subject, status, homeworkType, page, size);
     }
@@ -233,7 +233,14 @@ public partial class HomeworkDomainService
         if (page <= 0) page = 1;
         if (size <= 0) size = 500;
         if (size > 1000) size = 1000;
+        ValidatePageOffset(page, size);
         return _homework.GetImageReferencesAsync(page, size);
+    }
+
+    private static void ValidatePageOffset(int page, int size)
+    {
+        if ((long)(page - 1) * size > int.MaxValue)
+            throw new HomeworkValidationException("HOMEWORK_INVALID_PAGINATION", "Pagination offset is too large.");
     }
 
     private static void ValidateAssignment(HomeworkModel homework,

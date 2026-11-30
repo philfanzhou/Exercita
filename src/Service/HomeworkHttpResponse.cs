@@ -9,6 +9,9 @@ namespace Exercita.Service;
 /// </summary>
 public static class HomeworkHttpResponse
 {
+    internal static int CalculateTotalPages(int totalCount, int pageSize)
+        => (int)(((long)totalCount + pageSize - 1) / pageSize);
+
     /// <summary>
     /// 成功响应：{ "success": true, "data": { ... } }
     /// </summary>

@@ -79,7 +79,7 @@ public static class PeriodicCheckInEndpoints
             var (items, totalCount) = await service.GetTeacherPeriodicTasksAsync(
                 teacherId, subject ?? 0, resolvedPage, resolvedSize);
 
-            var totalPages = (totalCount + resolvedSize - 1) / resolvedSize;
+            var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, resolvedSize);
 
             return Results.Ok(new
             {
