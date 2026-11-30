@@ -192,8 +192,7 @@ public partial class HomeworkDomainService
         return await _homework.GetListAsync(studentId, subject, status, page, size, range);
     }
 
-    public async Task<bool> LogHomeworkProcessAsync(Guid homeworkId, string studentId,
-        ProcessAction action, string details)
+    public async Task<bool> LogHomeworkProcessAsync(Guid homeworkId, ProcessAction action, string details)
     {
         var homework = await _homework.GetByIdAsync(homeworkId);
         if (homework == null) return false;
@@ -257,10 +256,10 @@ public partial class HomeworkDomainService
             errors.Add("作业缺少教师ID");
 
         if (!isNormal && (imagePaths is null || imagePaths.Count == 0) && string.IsNullOrWhiteSpace(instructions))
-            errors.Add("作业作业图片和备注不能同时为空，至少需要提供一项");
+            errors.Add("作业图片和备注不能同时为空，至少需要提供一项");
 
         if (imagePaths?.Count > MaxSubmissionImageCount)
-            errors.Add("作业作业图片不能超过9张");
+            errors.Add("作业图片不能超过9张");
 
         if (errors.Count > 0)
             throw new HomeworkValidationException(string.Join("; ", errors));

@@ -463,7 +463,7 @@ public class HomeworkDomainServiceTests
 
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
 
-        var result = await _service.LogHomeworkProcessAsync(homeworkId, "student-1", ProcessAction.Created, "test log");
+        var result = await _service.LogHomeworkProcessAsync(homeworkId, ProcessAction.Created, "test log");
 
         result.Should().BeTrue();
         _mockLogRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkProcessLogModel>()), Times.Once);
@@ -476,7 +476,7 @@ public class HomeworkDomainServiceTests
         var homeworkId = Guid.NewGuid();
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync((HomeworkModel?)null);
 
-        var result = await _service.LogHomeworkProcessAsync(homeworkId, "student-1", ProcessAction.Created, "test log");
+        var result = await _service.LogHomeworkProcessAsync(homeworkId, ProcessAction.Created, "test log");
 
         result.Should().BeFalse();
     }

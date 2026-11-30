@@ -330,10 +330,7 @@ public static class NormalHttpEndpoints
         HomeworkDomainService service)
     {
         var success = await service.LogHomeworkProcessAsync(
-            id,
-            request.StudentId,
-            request.Action,
-            request.Details ?? string.Empty);
+            id, request.Action, request.Details ?? string.Empty);
 
         if (!success)
             return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");
