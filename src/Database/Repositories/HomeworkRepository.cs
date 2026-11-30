@@ -130,77 +130,6 @@ public class HomeworkRepository : IHomeworkRepository
         return legacyEntities.Adapt<List<HomeworkModel>>();
     }
 
-    /// <summary>
-    /// Lists PeriodicCheckIn batches for a teacher.
-    /// A batch represents one assignment request rather than one student row.
-    /// New rows group by BatchId; legacy rows use the complete task signature.
-    /// Results support subject filtering and stable pagination.
-    /// </summary>
-    public async Task<(List<PeriodicBatchSummaryModel> Items, int TotalCount)> GetPeriodicBatchesByTeacherAsync(
-        Guid teacherId, int subject, int page, int size)
-    {
-        var query = _dbContext.Homeworks
-            .Where(h => h.TeacherId == teacherId
-                     && h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn);
-
-        if (subject > 0) query = query.Where(h => h.Subject == subject);
-
-        // Materialize matching rows, then aggregate by batch key in memory.
-        // Grouping in the database would require raw SQL; the per-teacher row count is small
-        // (one row per student per task), so in-memory aggregation is acceptable and keeps the
-        // query provider portable.
-        var rows = await query
-            .OrderByDescending(h => h.StartDate)
-            .ThenByDescending(h => h.AssignedAt ?? h.CreatedAt)
-            .ThenBy(h => h.Id)
-            .ToListAsync();
-
-        // Group key: BatchId when present; otherwise a synthetic key from the full task signature
-        // (title, subject, startDate, periodDays). Subject is part of the key so legacy rows that
-        // share title/dates but differ in subject are not merged into a single batch.
-        var groups = rows
-            .GroupBy(PeriodicBatchKey)
-            .Select(g =>
-            {
-                var first = g.OrderBy(h => h.Id).First();
-                return new PeriodicBatchSummaryModel
-                {
-                    BatchId = g.Key.BatchId,
-                    RepresentativeHomeworkId = first.Id,
-                    Title = first.Title ?? string.Empty,
-                    Subject = first.Subject,
-                    StartDate = first.StartDate ?? DateOnly.MinValue,
-                    PeriodDays = first.PeriodDays ?? 0,
-                    CreatedAt = g.Max(h => h.CreatedAt),
-                    AssignedAt = g.Max(h => h.AssignedAt ?? h.CreatedAt),
-                    StudentCount = g
-                        .Select(h => h.StudentId)
-                        .Where(studentId => !string.IsNullOrWhiteSpace(studentId))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Count(),
-                    HomeworkType = HomeworkTypeConstants.PeriodicCheckIn,
-                };
-            })
-            .OrderByDescending(b => b.StartDate)
-            .ThenByDescending(b => b.AssignedAt ?? b.CreatedAt)
-            .ThenBy(b => b.RepresentativeHomeworkId)
-            .ToList();
-
-        var totalCount = groups.Count;
-        var items = groups
-            .Skip((page - 1) * size)
-            .Take(size)
-            .ToList();
-
-        return (items, totalCount);
-    }
-
-    private static (Guid? BatchId, string? Title, int? Subject, DateOnly? StartDate, int? PeriodDays)
-        PeriodicBatchKey(HomeworkEntity homework)
-        => homework.BatchId.HasValue
-            ? (homework.BatchId, null, null, null, null)
-            : (null, homework.Title, homework.Subject, homework.StartDate, homework.PeriodDays);
-
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
         string studentId, int subject, int status, string? homeworkType, int page, int size)
     {
@@ -312,22 +241,5 @@ public class HomeworkRepository : IHomeworkRepository
             .ToList();
         var totalCount = ordered.Count;
         return (ordered.Skip((page - 1) * size).Take(size).ToList(), totalCount, statusCounts);
-    }
-
-    public async Task<(List<string> Paths, bool HasMore)> GetImageReferencesAsync(int page, int size)
-    {
-        var details = await _dbContext.HomeworkDetails
-            .AsNoTracking()
-            .OrderBy(detail => detail.Id)
-            .Skip((page - 1) * size)
-            .Take(size + 1)
-            .Select(detail => detail.ImagePaths)
-            .ToListAsync();
-        var hasMore = details.Count > size;
-        var pageDetails = details.Take(size).ToList();
-        var paths = pageDetails.SelectMany(imagePaths => imagePaths)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return (paths, hasMore);
     }
 }

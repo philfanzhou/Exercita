@@ -71,30 +71,6 @@ public class HomeworkProcessLogModel
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>
-/// A teacher-facing summary of one PeriodicCheckIn task batch. One batch = one teacher assignment
-/// (one CreatePeriodic request), regardless of how many student homework rows it contains.
-/// </summary>
-public class PeriodicBatchSummaryModel
-{
-    /// <summary>Stable batch identifier. May be null for legacy rows; the batch query synthesizes a
-    /// fallback grouping key in that case.</summary>
-    public Guid? BatchId { get; set; }
-
-    /// <summary>A representative homework row id (the first student row in the batch) used to open
-    /// the student-progress view.</summary>
-    public Guid RepresentativeHomeworkId { get; set; }
-
-    public string Title { get; set; } = string.Empty;
-    public int Subject { get; set; }
-    public DateOnly StartDate { get; set; }
-    public int PeriodDays { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset? AssignedAt { get; set; }
-    public int StudentCount { get; set; }
-    public string HomeworkType { get; set; } = HomeworkTypeConstants.PeriodicCheckIn;
-}
-
 public class TeacherTaskSummaryModel
 {
     public Guid Id { get; set; }

@@ -57,31 +57,6 @@ public class HomeworkRepositoryBatchTests : IDisposable
         };
     }
 
-    // Legacy rows with different subjects remain separate.
-
-    [Fact]
-    public async Task GetPeriodicBatches_LegacyRowsDifferentSubject_ReturnsTwoBatches()
-    {
-        var teacherId = Guid.NewGuid();
-        var startDate = new DateOnly(2026, 7, 15);
-        const int periodDays = 10;
-        const string title = "10天单词挑战";
-
-        // These legacy rows have the same task configuration except for subject.
-        var subject1 = MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: null, studentId: "s1");
-        var subject2 = MakeEntity(teacherId, title, subject: 2, startDate, periodDays, batchId: null, studentId: "s2");
-        subject1.CreatedAt = new DateTimeOffset(2026, 7, 15, 8, 0, 0, TimeSpan.Zero);
-        subject2.CreatedAt = new DateTimeOffset(2026, 7, 15, 9, 0, 0, TimeSpan.Zero);
-        _dbContext.Homeworks.AddRange(subject1, subject2);
-        await _dbContext.SaveChangesAsync();
-
-        var (items, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(teacherId, subject: 0, page: 1, size: 20);
-
-        totalCount.Should().Be(2, "two legacy rows with different subjects must produce two distinct batches");
-        items.Should().HaveCount(2);
-        items.Select(i => i.Subject).Should().ContainInOrder(2, 1);
-    }
-
     // Legacy sibling lookup includes subject in the grouping key.
 
     [Fact]
@@ -105,119 +80,22 @@ public class HomeworkRepositoryBatchTests : IDisposable
         siblings[0].StudentId.Should().Be("s-english");
     }
 
-    // New rows with different BatchIds remain separate.
-
     [Fact]
-    public async Task GetPeriodicBatches_NewRowsDifferentBatchId_ReturnsTwoBatches()
+    public async Task LegacyBatch_NullTitleAndNullableConfiguration_FindsAllSiblings()
     {
-        var teacherId = Guid.NewGuid();
-        var startDate = new DateOnly(2026, 7, 15);
-        const int periodDays = 10;
-        const string title = "10天单词挑战";
-        var batchId1 = Guid.NewGuid();
-        var batchId2 = Guid.NewGuid();
-
-        // These new rows share configuration but use different BatchIds.
-        _dbContext.Homeworks.AddRange(
-            MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: batchId1, studentId: "n1"),
-            MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: batchId2, studentId: "n2")
-        );
-        await _dbContext.SaveChangesAsync();
-
-        var (items, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(teacherId, subject: 0, page: 1, size: 20);
-
-        totalCount.Should().Be(2, "two new rows with different BatchIds must produce two distinct batches");
-        items.Should().HaveCount(2);
-    }
-
-    // Rows sharing one BatchId produce one batch with the full student count.
-
-    [Fact]
-    public async Task GetPeriodicBatches_SameBatchIdThreeStudents_ReturnsOneBatchWithCount3()
-    {
-        var teacherId = Guid.NewGuid();
-        var startDate = new DateOnly(2026, 7, 15);
-        const int periodDays = 10;
-        const string title = "10天单词挑战";
-        var batchId = Guid.NewGuid();
-
-        // Three students belong to the same stable batch.
-        _dbContext.Homeworks.AddRange(
-            MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: batchId, studentId: "c1"),
-            MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: batchId, studentId: "c2"),
-            MakeEntity(teacherId, title, subject: 1, startDate, periodDays, batchId: batchId, studentId: "c3")
-        );
-        await _dbContext.SaveChangesAsync();
-
-        var (items, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(teacherId, subject: 0, page: 1, size: 20);
-
-        totalCount.Should().Be(1, "three student rows with the same BatchId must produce exactly one batch");
-        items.Should().HaveCount(1);
-        items[0].StudentCount.Should().Be(3, "the batch must report all three students");
-        items[0].BatchId.Should().Be(batchId);
+        await AssertLegacyBatchSiblingsAsync(title: null, startDate: null, periodDays: null);
     }
 
     [Fact]
-    public async Task GetPeriodicBatches_LegacyDuplicateRows_CountsDistinctStudents()
+    public async Task LegacyBatch_EmptyTitle_FindsAllSiblings()
     {
-        var teacherId = Guid.NewGuid();
-        var duplicatedStudentId = Guid.NewGuid().ToString();
-        var otherStudentId = Guid.NewGuid().ToString();
-        var startDate = new DateOnly(2026, 7, 15);
-        _dbContext.Homeworks.AddRange(
-            MakeEntity(
-                teacherId,
-                "Legacy",
-                subject: 1,
-                startDate,
-                periodDays: 10,
-                batchId: null,
-                studentId: duplicatedStudentId),
-            MakeEntity(
-                teacherId,
-                "Legacy",
-                subject: 1,
-                startDate,
-                periodDays: 10,
-                batchId: null,
-                studentId: duplicatedStudentId.ToUpperInvariant()),
-            MakeEntity(
-                teacherId,
-                "Legacy",
-                subject: 1,
-                startDate,
-                periodDays: 10,
-                batchId: null,
-                studentId: otherStudentId));
-        await _dbContext.SaveChangesAsync();
-
-        var (items, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(
-            teacherId,
-            subject: 0,
-            page: 1,
-            size: 20);
-
-        totalCount.Should().Be(1);
-        items.Should().ContainSingle();
-        items[0].StudentCount.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task LegacyBatch_NullTitleAndNullableConfiguration_UsesConsistentGrouping()
-    {
-        await AssertLegacyBatchConsistencyAsync(title: null, startDate: null, periodDays: null);
-    }
-
-    [Fact]
-    public async Task LegacyBatch_EmptyTitle_UsesConsistentGrouping()
-    {
-        await AssertLegacyBatchConsistencyAsync(
+        await AssertLegacyBatchSiblingsAsync(
             title: string.Empty,
             startDate: new DateOnly(2026, 7, 15),
             periodDays: 10);
     }
 
-    private async Task AssertLegacyBatchConsistencyAsync(
+    private async Task AssertLegacyBatchSiblingsAsync(
         string? title,
         DateOnly? startDate,
         int? periodDays)
@@ -236,17 +114,9 @@ public class HomeworkRepositoryBatchTests : IDisposable
         _dbContext.Homeworks.AddRange(rows);
         await _dbContext.SaveChangesAsync();
 
-        var (batches, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(
-            teacherId,
-            subject: 0,
-            page: 1,
-            size: 20);
         var representative = rows[0].Adapt<HomeworkModel>();
         var siblings = await _repository.GetSiblingsByBatchAsync(representative);
 
-        totalCount.Should().Be(1);
-        batches.Should().ContainSingle();
-        batches[0].StudentCount.Should().Be(3);
         siblings.Should().HaveCount(3);
     }
 
@@ -515,26 +385,4 @@ public class HomeworkRepositoryBatchTests : IDisposable
         items.Should().BeEmpty();
         _dbContext.Homeworks.Single().PlanId.Should().Be(vocabulary.PlanId);
     }
-
-    [Fact]
-    public async Task GetPeriodicBatches_VocabularyPlanRows_AreExcluded()
-    {
-        var teacherId = Guid.NewGuid();
-        var studentId = Guid.NewGuid().ToString();
-        var periodic = MakeEntity(
-            teacherId, "Periodic homework", subject: 3,
-            new DateOnly(2026, 8, 10), 7, Guid.NewGuid(), studentId);
-        var vocabulary = MakeVocabularyEntity(
-            teacherId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), studentId);
-        _dbContext.Homeworks.AddRange(periodic, vocabulary);
-        await _dbContext.SaveChangesAsync();
-
-        var (items, totalCount) = await _repository.GetPeriodicBatchesByTeacherAsync(
-            teacherId, subject: 0, page: 1, size: 20);
-
-        totalCount.Should().Be(1, "the periodic batch list must not include vocabulary plan rows");
-        items.Should().ContainSingle();
-        items[0].HomeworkType.Should().Be(HomeworkTypeConstants.PeriodicCheckIn);
-    }
-
 }

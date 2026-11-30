@@ -315,20 +315,6 @@ public partial class HomeworkDomainService
         }
     }
 
-    /// <summary>
-    /// Lists PeriodicCheckIn batches for the teacher ID injected by the trusted BFF.
-    /// </summary>
-    public async Task<(List<PeriodicBatchSummaryModel> Items, int TotalCount)> GetTeacherPeriodicTasksAsync(
-        Guid teacherId, int subject, int page, int size)
-    {
-        if (page <= 0) page = 1;
-        if (size <= 0) size = 20;
-        if (size > 100) size = 100;
-
-        ValidatePageOffset(page, size);
-        return await _homework.GetPeriodicBatchesByTeacherAsync(teacherId, subject, page, size);
-    }
-
     private async Task<HomeworkModel> GetCheckInAsync(Guid homeworkId)
     {
         var homework = await _homework.GetByIdAsync(homeworkId);

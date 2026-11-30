@@ -24,11 +24,8 @@ public static class NormalHttpEndpoints
         group.MapPost("/assignment-uploads", RegisterAssignmentUploadsAsync);
         group.MapPost("/{id:guid}/submit", SubmitAsync);
         group.MapPost("/{id:guid}/review", ReviewAsync);
-        group.MapPost("/{id:guid}/process-log", LogProcessAsync);
-        group.MapGet("/{id:guid}/process-history", GetHistoryAsync);
         group.MapPost("/{id:guid}/annotations", SaveAnnotationAsync);
         app.MapGet("/api/admin/homework/teacher/tasks", GetTeacherTasksAsync);
-        app.MapGet("/api/admin/storage/image-references", GetImageReferencesAsync);
     }
 
     // Internal reservation: unclaimed promoted images remain eligible for durable cleanup.
@@ -325,26 +322,6 @@ public static class NormalHttpEndpoints
         }
     }
 
-    private static async Task<IResult> LogProcessAsync(
-        Guid id, [FromBody] LogHomeworkProcessHttpRequest request,
-        HomeworkDomainService service)
-    {
-        var success = await service.LogHomeworkProcessAsync(
-            id, request.Action, request.Details ?? string.Empty);
-
-        if (!success)
-            return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");
-
-        return HomeworkHttpResponse.Ok();
-    }
-
-    private static async Task<IResult> GetHistoryAsync(
-        Guid id, HomeworkDomainService service)
-    {
-        var logs = await service.GetHomeworkProcessHistoryAsync(id);
-        return HomeworkHttpResponse.Ok(new { items = logs });
-    }
-
     private static async Task<IResult> GetTeacherTasksAsync(
         [FromQuery] string? studentId,
         [FromQuery] int? subject,
@@ -378,24 +355,6 @@ public static class NormalHttpEndpoints
                 statusCounts,
                 pageMeta = new { page = normalizedPage, size = normalizedSize, totalCount, totalPages },
             });
-        }
-        catch (HomeworkValidationException ex)
-        {
-            return MapDomainError(ex);
-        }
-    }
-
-    private static async Task<IResult> GetImageReferencesAsync(
-        [FromQuery] int? page,
-        [FromQuery] int? size,
-        HomeworkDomainService service)
-    {
-        var normalizedPage = page is null or <= 0 ? 1 : page.Value;
-        var normalizedSize = size is null or <= 0 ? 500 : Math.Min(size.Value, 1000);
-        try
-        {
-            var (paths, hasMore) = await service.GetImageReferencesAsync(normalizedPage, normalizedSize);
-            return HomeworkHttpResponse.Ok(new { paths, page = normalizedPage, size = normalizedSize, hasMore });
         }
         catch (HomeworkValidationException ex)
         {

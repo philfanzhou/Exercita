@@ -191,29 +191,6 @@ public partial class HomeworkDomainService
         return await _homework.GetListAsync(studentId, subject, status, page, size, range);
     }
 
-    public async Task<bool> LogHomeworkProcessAsync(Guid homeworkId, ProcessAction action, string details)
-    {
-        var homework = await _homework.GetByIdAsync(homeworkId);
-        if (homework == null) return false;
-
-        var processLog = new HomeworkProcessLogModel
-        {
-            Id = Guid.NewGuid(),
-            HomeworkId = homeworkId,
-            Action = (int)action,
-            Details = details,
-            CreatedAt = DateTimeOffset.UtcNow
-        };
-        await _processLog.AddAsync(processLog);
-        await _unitOfWork.SaveChangesAsync();
-        return true;
-    }
-
-    public async Task<List<HomeworkProcessLogModel>> GetHomeworkProcessHistoryAsync(Guid homeworkId)
-    {
-        return await _processLog.GetByHomeworkIdAsync(homeworkId);
-    }
-
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
         string studentId, int subject, int status, string? homeworkType, int page, int size)
     {
@@ -226,15 +203,6 @@ public partial class HomeworkDomainService
         ValidatePageOffset(page, size);
         return await _homework.GetStudentTasksAsync(
             studentId.Trim(), subject, status, homeworkType, page, size);
-    }
-
-    public Task<(List<string> Paths, bool HasMore)> GetImageReferencesAsync(int page, int size)
-    {
-        if (page <= 0) page = 1;
-        if (size <= 0) size = 500;
-        if (size > 1000) size = 1000;
-        ValidatePageOffset(page, size);
-        return _homework.GetImageReferencesAsync(page, size);
     }
 
     private static void ValidatePageOffset(int page, int size)

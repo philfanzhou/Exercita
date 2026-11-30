@@ -204,10 +204,7 @@ with the [attachment tables](../../database/tables/homework_attachment.md).
 | `POST /api/homework/{id}/submit` | Normal student submission |
 | `POST /api/homework/{id}/review` | Normal grading and revision of the current review |
 | `POST /api/homework/{id}/annotations` | Current annotation document for a submitted original image |
-| `POST /api/homework/{id}/process-log` | Record a process action |
-| `GET /api/homework/{id}/process-history` | Process timeline |
 | `GET /api/admin/homework/teacher/tasks` | Student-scoped teacher summaries |
-| `GET /api/admin/homework/teacher/periodic-tasks` | Retained teacher batch list |
 | `GET /api/student/homework/{id}/calendar` | Student check-in calendar |
 | `POST /api/student/homework/{id}/daily-submit` | Today's check-in submission |
 | `GET /api/admin/homework/{id}/students-progress?studentId=` | Progress for the managed student |

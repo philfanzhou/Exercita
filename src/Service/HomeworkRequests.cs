@@ -58,11 +58,3 @@ public class SaveHomeworkAnnotationHttpRequest
     public Guid TeacherId { get; set; }
     public Guid? BaseEditToken { get; set; }
 }
-
-public class LogHomeworkProcessHttpRequest
-{
-    // Accepted for older callers; the log entry is keyed by the homework, not the student.
-    public string StudentId { get; set; } = string.Empty;
-    public ProcessAction Action { get; set; }
-    public string? Details { get; set; }
-}

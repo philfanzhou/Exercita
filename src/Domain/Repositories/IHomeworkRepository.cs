@@ -18,13 +18,6 @@ public interface IHomeworkRepository
     Task<List<HomeworkModel>> GetSiblingsByBatchAsync(HomeworkModel homework);
 
     /// <summary>
-    /// Lists PeriodicCheckIn batches for a teacher with filtering and pagination.
-    /// A batch represents one assignment request rather than one student row.
-    /// </summary>
-    Task<(List<PeriodicBatchSummaryModel> Items, int TotalCount)> GetPeriodicBatchesByTeacherAsync(
-        Guid teacherId, int subject, int page, int size);
-
-    /// <summary>
     /// Lists one student's task summaries. PeriodicCheckIn rows collapse into one batch summary.
     /// StatusCounts groups the Normal rows by status before the status filter, so each entry
     /// equals the total a status-filtered query of the same subject/homeworkType would return;
@@ -32,7 +25,4 @@ public interface IHomeworkRepository
     /// </summary>
     Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
         string studentId, int subject, int status, string? homeworkType, int page, int size);
-
-    Task<(List<string> Paths, bool HasMore)> GetImageReferencesAsync(int page, int size);
-
 }

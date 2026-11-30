@@ -76,11 +76,6 @@ public class HomeworkAssignmentTests : IDisposable
         var teacherList = await repository.GetStudentTasksAsync(_student, 0, 0, null, 1, 20);
         teacherList.Items.First().Id.Should().Be(homework.Id);
         teacherList.Items.First().AssignedAt.Should().Be(saved.AssignedAt);
-        if (type == "PeriodicCheckIn")
-        {
-            var batches = await repository.GetPeriodicBatchesByTeacherAsync(_teacher, 0, 1, 20);
-            batches.Items.First().AssignedAt.Should().Be(saved.AssignedAt);
-        }
     }
 
     [Fact]

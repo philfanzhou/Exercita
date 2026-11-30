@@ -99,13 +99,6 @@ public class NormalHttpEndpointsTests
         return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc })!)!;
     }
 
-    private static async Task<IResult> InvokeLogProcessAsync(Guid id, LogHomeworkProcessHttpRequest req, HomeworkDomainService svc)
-    {
-        var method = typeof(NormalHttpEndpoints).GetMethod("LogProcessAsync",
-            BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc })!)!;
-    }
-
     private static async Task<IResult> InvokeGetTeacherTasksAsync(
         string? studentId, int? subject, int? status, string? homeworkType, int? page, int? size,
         HomeworkDomainService svc)
@@ -243,16 +236,9 @@ public class NormalHttpEndpointsTests
     {
         // With two rows per page the offset is 2^32 - 4, which wraps to -4 in Int32.
         var tasks = await InvokeGetTeacherTasksAsync("student", null, null, null, int.MaxValue, 2, _domainService);
-        var imagesMethod = typeof(NormalHttpEndpoints).GetMethod("GetImageReferencesAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var images = await (Task<IResult>)imagesMethod.Invoke(null, new object[] { int.MaxValue, 2, _domainService })!;
-        var periodicMethod = typeof(PeriodicCheckInEndpoints).GetMethod("GetTeacherPeriodicTasks", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var periodic = await (Task<IResult>)periodicMethod.Invoke(null, new object?[] { Guid.NewGuid(), null, int.MaxValue, 2, _domainService })!;
-        foreach (var result in new[] { tasks, images, periodic })
-        {
-            var envelope = ResponseEnvelope.Read(result);
-            envelope.StatusCode.Should().Be(400);
-            envelope.ErrorCode.Should().Be("HOMEWORK_INVALID_PAGINATION");
-        }
+        var envelope = ResponseEnvelope.Read(tasks);
+        envelope.StatusCode.Should().Be(400);
+        envelope.ErrorCode.Should().Be("HOMEWORK_INVALID_PAGINATION");
         _mockHomeworkRepo.VerifyNoOtherCalls();
     }
 
@@ -376,21 +362,6 @@ public class NormalHttpEndpointsTests
             TeacherId = Guid.Parse(TeacherId),
         };
         var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, service })!)!;
-        var env = ResponseEnvelope.Read(result);
-
-        env.Success.Should().BeFalse();
-        env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
-        env.StatusCode.Should().Be(404);
-    }
-
-    [Fact]
-    public async Task LogProcessAsync_HomeworkNotFound_Returns_404_HOMEWORK_NOT_FOUND()
-    {
-        var id = Guid.NewGuid();
-        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync((HomeworkModel?)null);
-
-        var req = new LogHomeworkProcessHttpRequest { StudentId = "s1", Action = ProcessAction.Created };
-        var result = await InvokeLogProcessAsync(id, req, _domainService);
         var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();

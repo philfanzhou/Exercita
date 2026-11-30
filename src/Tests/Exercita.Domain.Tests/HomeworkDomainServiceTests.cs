@@ -454,45 +454,4 @@ public class HomeworkDomainServiceTests
         result.Items.Should().HaveCount(1);
         result.TotalCount.Should().Be(1);
     }
-
-    [Fact]
-    public async Task LogHomeworkProcessAsync_WhenExists_ShouldLog()
-    {
-        var homeworkId = Guid.NewGuid();
-        var homework = new HomeworkModel { Id = homeworkId };
-
-        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
-
-        var result = await _service.LogHomeworkProcessAsync(homeworkId, ProcessAction.Created, "test log");
-
-        result.Should().BeTrue();
-        _mockLogRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkProcessLogModel>()), Times.Once);
-        _mockUow.Verify(x => x.SaveChangesAsync(), Times.Once);
-    }
-
-    [Fact]
-    public async Task LogHomeworkProcessAsync_WhenNotExists_ShouldReturnFalse()
-    {
-        var homeworkId = Guid.NewGuid();
-        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync((HomeworkModel?)null);
-
-        var result = await _service.LogHomeworkProcessAsync(homeworkId, ProcessAction.Created, "test log");
-
-        result.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task GetHomeworkProcessHistoryAsync_ShouldReturnLogs()
-    {
-        var homeworkId = Guid.NewGuid();
-        var expectedLogs = new List<HomeworkProcessLogModel>
-        {
-            new() { Id = Guid.NewGuid(), HomeworkId = homeworkId }
-        };
-        _mockLogRepo.Setup(x => x.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync(expectedLogs);
-
-        var result = await _service.GetHomeworkProcessHistoryAsync(homeworkId);
-
-        result.Should().HaveCount(1);
-    }
 }
