@@ -52,10 +52,6 @@ builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<HomeworkDomainService>();
 
-// The BFF authenticates users. Register the services required by the middleware below.
-builder.Services.AddAuthentication();
-builder.Services.AddAuthorization();
-
 var app = builder.Build();
 
 app.Logger.LogInformation("Exercita Service starting");
@@ -91,12 +87,9 @@ using (var scope = app.Services.CreateScope())
     await DatabaseInitializer.InitializeAsync(dbContext, loggerFactory);
 }
 
-app.UseAuthentication();
-app.UseAuthorization();
-
 app.MapNormalHttpEndpoints();
 app.MapPeriodicCheckInEndpoints();
 app.MapVocabularyPlanEndpoints();
-app.MapGet("/", () => "Homework WebAPI host is running.").AllowAnonymous();
+app.MapGet("/", () => "Homework WebAPI host is running.");
 
 app.Run();
