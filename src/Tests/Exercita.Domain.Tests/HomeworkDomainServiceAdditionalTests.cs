@@ -446,7 +446,7 @@ public class HomeworkDomainServiceAdditionalTests
 
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
 
-        var result = await _service.LogHomeworkProcessAsync(homeworkId, "student-1", ProcessAction.Submitted, "custom log entry");
+        var result = await _service.LogHomeworkProcessAsync(homeworkId, ProcessAction.Submitted, "custom log entry");
 
         result.Should().BeTrue();
         _mockLogRepo.Verify(x => x.AddAsync(It.Is<HomeworkProcessLogModel>(

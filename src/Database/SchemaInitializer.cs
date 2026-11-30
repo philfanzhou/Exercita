@@ -1,7 +1,5 @@
-using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Npgsql;
 using Microsoft.Extensions.Logging;
 
 namespace Exercita.Database;
@@ -13,104 +11,18 @@ internal static class SchemaInitializer
     {
         var logger = loggerFactory.CreateLogger("DatabaseInitializer");
 
-        var pendingMigrations = (await context.Database.GetPendingMigrationsAsync()).ToList();
-
-        var canConnect = await context.Database.CanConnectAsync();
-        if (pendingMigrations.Count == 0)
+        // The context defines no EF migrations: EnsureCreated makes the schema and
+        // DatabaseInitializer upgrades it in place, so only a missing database is special.
+        if (!await context.Database.CanConnectAsync())
         {
-            if (!canConnect)
-            {
-                logger.LogInformation("数据库不存在，且当前上下文未配置迁移，正在使用 EnsureCreated 自动创建");
-                var created = await context.Database.EnsureCreatedAsync();
-                logger.LogInformation(created ? "数据库和表已自动创建" : "数据库已存在，无需创建");
-                return;
-            }
-
-            logger.LogInformation("数据库已是最新状态，无需迁移");
-            await EnsureSchemaIntegrityAsync(context, logger);
+            logger.LogInformation("数据库不存在，且当前上下文未配置迁移，正在使用 EnsureCreated 自动创建");
+            var created = await context.Database.EnsureCreatedAsync();
+            logger.LogInformation(created ? "数据库和表已自动创建" : "数据库已存在，无需创建");
             return;
         }
 
-        if (!canConnect)
-        {
-            logger.LogInformation("数据库不存在，将通过迁移自动创建");
-            await context.Database.MigrateAsync();
-            logger.LogInformation("数据库创建并迁移完成");
-            return;
-        }
-
-        var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-
-        if (appliedMigrations.Count == 0)
-        {
-            logger.LogInformation("检测到遗留数据库（由 EnsureCreated 创建），正在迁移到 Migrations 模式");
-
-            try
-            {
-                await context.Database.MigrateAsync();
-                logger.LogInformation("遗留数据库迁移完成");
-            }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DuplicateTable)
-            {
-                logger.LogWarning("遗留数据库中已存在部分表，切换到兼容模式");
-                await StampMigrationsAsync(context, pendingMigrations, logger);
-                await EnsureSchemaIntegrityAsync(context, logger);
-            }
-        }
-        else
-        {
-            logger.LogInformation("发现 {Count} 个待应用的数据库迁移：{Migrations}",
-                pendingMigrations.Count, string.Join(", ", pendingMigrations));
-            await context.Database.MigrateAsync();
-            logger.LogInformation("数据库迁移完成");
-        }
-    }
-
-    private static async Task StampMigrationsAsync(
-        HomeworkDbContext context, List<string> pendingMigrations, ILogger logger)
-    {
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            await using var cmd = context.Database.GetDbConnection().CreateCommand();
-            cmd.CommandText = @"
-                CREATE TABLE IF NOT EXISTS ""__EFMigrationsHistory"" (
-                    ""MigrationId"" TEXT NOT NULL,
-                    ""ProductVersion"" TEXT NOT NULL,
-                    CONSTRAINT ""PK___EFMigrationsHistory"" PRIMARY KEY (""MigrationId"")
-                )";
-            await cmd.ExecuteNonQueryAsync();
-
-            var productVersion = typeof(DbContext).Assembly
-                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-                .InformationalVersion ?? "8.0.4";
-
-            foreach (var migration in pendingMigrations)
-            {
-                await using var insertCmd = context.Database.GetDbConnection().CreateCommand();
-                insertCmd.CommandText = @"
-                    INSERT INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
-                    VALUES (@MigrationId, @ProductVersion)";
-
-                var migrationIdParam = insertCmd.CreateParameter();
-                migrationIdParam.ParameterName = "@MigrationId";
-                migrationIdParam.Value = migration;
-                insertCmd.Parameters.Add(migrationIdParam);
-
-                var versionParam = insertCmd.CreateParameter();
-                versionParam.ParameterName = "@ProductVersion";
-                versionParam.Value = productVersion;
-                insertCmd.Parameters.Add(versionParam);
-
-                await insertCmd.ExecuteNonQueryAsync();
-            }
-
-            logger.LogInformation("遗留数据库已标记所有迁移为已应用");
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
-        }
+        logger.LogInformation("数据库已是最新状态，无需迁移");
+        await EnsureSchemaIntegrityAsync(context, logger);
     }
 
     private static async Task EnsureSchemaIntegrityAsync(

@@ -41,7 +41,7 @@ public static class NormalHttpEndpoints
                 request.ActorId, request.ImagePaths ?? new());
             return HomeworkHttpResponse.Ok();
         }
-        catch (HomeworkValidationException ex) { return AssignmentError(ex); }
+        catch (HomeworkValidationException ex) { return MapDomainError(ex); }
     }
 
     private static async Task<IResult> CreateAsync(
@@ -83,7 +83,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -162,7 +162,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -216,7 +216,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -247,7 +247,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -261,12 +261,15 @@ public static class NormalHttpEndpoints
                 ? HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "Homework not found")
                 : HomeworkHttpResponse.Ok(new { cleanupPending = pending.Value });
         }
-        catch (HomeworkValidationException ex) { return AssignmentError(ex); }
+        catch (HomeworkValidationException ex) { return MapDomainError(ex); }
     }
 
-    private static IResult AssignmentError(HomeworkValidationException ex) => ex.ErrorCode switch
+    // The mapper for every Normal endpoint: the status comes from the stable error code,
+    // following the table in docs/development/ErrorHandling.md.
+    private static IResult MapDomainError(HomeworkValidationException ex) => ex.ErrorCode switch
     {
-        "HOMEWORK_NOT_CREATOR" => HomeworkHttpResponse.Forbidden(ex.ErrorCode, ex.Message),
+        "HOMEWORK_NOT_FOUND" => HomeworkHttpResponse.NotFound(ex.ErrorCode, ex.Message),
+        "HOMEWORK_NOT_CREATOR" or "HOMEWORK_FORBIDDEN" => HomeworkHttpResponse.Forbidden(ex.ErrorCode, ex.Message),
         "HOMEWORK_ALREADY_SUBMITTED" or "HOMEWORK_CONFLICT" or "HOMEWORK_WINDOW_LOCKED" => HomeworkHttpResponse.Conflict(ex.ErrorCode, ex.Message),
         _ => HomeworkHttpResponse.BadRequest(ex.ErrorCode, ex.Message),
     };
@@ -295,7 +298,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -318,7 +321,7 @@ public static class NormalHttpEndpoints
         }
         catch (HomeworkValidationException ex)
         {
-            return AssignmentError(ex);
+            return MapDomainError(ex);
         }
     }
 
@@ -327,10 +330,7 @@ public static class NormalHttpEndpoints
         HomeworkDomainService service)
     {
         var success = await service.LogHomeworkProcessAsync(
-            id,
-            request.StudentId,
-            request.Action,
-            request.Details ?? string.Empty);
+            id, request.Action, request.Details ?? string.Empty);
 
         if (!success)
             return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");

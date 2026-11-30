@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Exercita.Service.Tests;
 
-internal sealed record ResponseEnvelope(bool? Success, string? ErrorCode, object? Data)
+internal sealed record ResponseEnvelope(bool? Success, string? ErrorCode, object? Data, int? StatusCode)
 {
     internal static ResponseEnvelope Read(IResult result)
     {
@@ -12,6 +12,7 @@ internal sealed record ResponseEnvelope(bool? Success, string? ErrorCode, object
         return new ResponseEnvelope(
             (bool?)type.GetProperty("success")?.GetValue(value),
             (string?)type.GetProperty("errorCode")?.GetValue(value),
-            type.GetProperty("data")?.GetValue(value));
+            type.GetProperty("data")?.GetValue(value),
+            (result as IStatusCodeHttpResult)?.StatusCode);
     }
 }

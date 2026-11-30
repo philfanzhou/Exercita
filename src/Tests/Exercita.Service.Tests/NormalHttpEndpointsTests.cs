@@ -130,6 +130,7 @@ public class NormalHttpEndpointsTests
         {
             env.Success.Should().BeFalse();
             env.ErrorCode.Should().Be("HOMEWORK_STUDENT_IDS_REQUIRED");
+            env.StatusCode.Should().Be(400);
         }
     }
 
@@ -143,6 +144,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_INVALID_SUBJECT");
+        env.StatusCode.Should().Be(400);
     }
 
 
@@ -169,6 +171,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED");
+        env.StatusCode.Should().Be(400);
     }
 
     [Fact]
@@ -182,6 +185,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
     }
 
     [Fact]
@@ -239,6 +243,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_STUDENT_IDS_REQUIRED");
+        env.StatusCode.Should().Be(400);
     }
 
     [Fact]
@@ -279,6 +284,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
     }
 
     [Fact]
@@ -293,6 +299,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
     }
 
     [Fact]
@@ -307,6 +314,52 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
+    }
+
+    [Fact]
+    public async Task ReviewAsync_UnidentifiableReviewer_Returns_403_HOMEWORK_FORBIDDEN()
+    {
+        var id = Guid.NewGuid();
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync(new HomeworkModel
+        {
+            Id = id,
+            HomeworkType = HomeworkTypeConstants.Normal,
+            Status = (int)HomeworkStatus.Submitted,
+        });
+
+        var req = new ReviewHomeworkHttpRequest { ReviewerId = "not-a-guid", Score = 90 };
+        var result = await InvokeReviewAsync(id, req, _domainService);
+        var env = ResponseEnvelope.Read(result);
+
+        env.Success.Should().BeFalse();
+        env.ErrorCode.Should().Be("HOMEWORK_FORBIDDEN");
+        env.StatusCode.Should().Be(403);
+    }
+
+    [Fact]
+    public async Task SaveAnnotationAsync_HomeworkNotFound_Returns_404_HOMEWORK_NOT_FOUND()
+    {
+        var id = Guid.NewGuid();
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync((HomeworkModel?)null);
+        var service = new HomeworkDomainService(
+            _mockHomeworkRepo.Object, _mockDetailRepo.Object, _mockLogRepo.Object, _mockDailySubRepo.Object,
+            _mockUow.Object, _mockLogger.Object, new Mock<IHomeworkAnnotationRepository>().Object);
+
+        var method = typeof(NormalHttpEndpoints).GetMethod("SaveAnnotationAsync",
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+        var req = new SaveHomeworkAnnotationHttpRequest
+        {
+            SourceImagePath = "a.png",
+            DocumentJson = "{}",
+            TeacherId = Guid.Parse(TeacherId),
+        };
+        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, service })!)!;
+        var env = ResponseEnvelope.Read(result);
+
+        env.Success.Should().BeFalse();
+        env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
     }
 
     [Fact]
@@ -321,6 +374,7 @@ public class NormalHttpEndpointsTests
 
         env.Success.Should().BeFalse();
         env.ErrorCode.Should().Be("HOMEWORK_NOT_FOUND");
+        env.StatusCode.Should().Be(404);
     }
 
     // ===== M2 响应信封测试 =====
