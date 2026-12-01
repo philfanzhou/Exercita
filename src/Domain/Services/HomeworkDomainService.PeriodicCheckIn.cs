@@ -79,7 +79,7 @@ public partial class HomeworkDomainService
     }
 
     /// <summary>
-    /// Returns one student's check-in calendar for the teacher who owns the task, so the teacher
+    /// Returns one student's check-in calendar for a teacher who manages the student, so the teacher
     /// can review the images the student uploaded on each day.
     ///
     /// <paramref name="homeworkId"/> is the batch's representative Homework row (the identifier the
@@ -89,19 +89,10 @@ public partial class HomeworkDomainService
     public async Task<CalendarViewModel> GetStudentCalendarForTeacherAsync(
         Guid homeworkId, Guid studentId)
     {
-        var homework = await GetCheckInAsync(homeworkId);
-
-        // Teacher Portal already verified that the caller manages the requested student.
-        // The task creator therefore does not participate in this read authorization.
-        var siblings = await _homework.GetSiblingsByBatchAsync(homework);
-        var studentHomework = siblings.FirstOrDefault(h =>
-            Guid.TryParse(h.StudentId, out var siblingStudentId) && siblingStudentId == studentId);
-
+        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId);
         if (studentHomework == null)
             throw new HomeworkValidationException("HOMEWORK_NOT_FOUND", "Student is not assigned to this task");
 
-        // The repository keeps legacy batches scoped by creator and task configuration, so this
-        // lookup cannot merge unrelated legacy assignments that happen to share a title and dates.
         return await BuildCalendarAsync(studentHomework, studentId);
     }
 
@@ -224,17 +215,22 @@ public partial class HomeworkDomainService
     public async Task<List<StudentProgressModel>> GetStudentProgressAsync(
         Guid homeworkId, Guid studentId)
     {
-        var homework = await GetCheckInAsync(homeworkId);
-
-        var siblings = await _homework.GetSiblingsByBatchAsync(homework);
-        var studentHomework = siblings.FirstOrDefault(h =>
-            Guid.TryParse(h.StudentId, out var siblingStudentId) && siblingStudentId == studentId);
+        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId);
         if (studentHomework == null)
             throw new HomeworkValidationException("HOMEWORK_NOT_FOUND", "Homework not found");
 
         var submissions = await _dailySubmissions.GetByHomeworkAndStudentAsync(
             studentHomework.Id, studentId);
         return [SummarizeProgress(studentId, studentHomework.PeriodDays ?? 0, submissions)];
+    }
+
+    private async Task<HomeworkModel?> FindStudentCheckInAsync(Guid homeworkId, Guid studentId)
+    {
+        var homework = await GetCheckInAsync(homeworkId);
+        // The repository scopes legacy batches by creator and task configuration.
+        var siblings = await _homework.GetSiblingsByBatchAsync(homework);
+        return siblings.FirstOrDefault(h =>
+            Guid.TryParse(h.StudentId, out var siblingStudentId) && siblingStudentId == studentId);
     }
 
     private static StudentProgressModel SummarizeProgress(
