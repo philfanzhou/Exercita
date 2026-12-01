@@ -713,6 +713,21 @@ public class PeriodicCheckInDomainServiceTests
         result[0].StudentId.Should().Be(studentId.ToString());
         result[0].ActualDays.Should().Be(1);
         result[0].CompletionRate.Should().Be(0.25);
+        result[0].LastSubmittedOn.Should().Be(new DateOnly(2026, 8, 10));
+    }
+
+    [Fact]
+    public async Task GetStudentProgressAsync_WithoutSubmissions_HasNoLastSubmissionDate()
+    {
+        var homeworkId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var homework = SetupOpenCheckIn(homeworkId, studentId);
+        _mockHomeworkRepo.Setup(repo => repo.GetSiblingsByBatchAsync(homework)).ReturnsAsync([homework]);
+        _mockDailySubRepo.Setup(repo => repo.GetByHomeworkAndStudentAsync(homeworkId, studentId)).ReturnsAsync([]);
+
+        var progress = await _service.GetStudentProgressAsync(homeworkId, studentId);
+
+        progress.Should().ContainSingle().Which.LastSubmittedOn.Should().BeNull();
     }
 
     #endregion

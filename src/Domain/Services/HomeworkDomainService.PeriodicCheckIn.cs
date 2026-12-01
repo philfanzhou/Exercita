@@ -251,9 +251,7 @@ public partial class HomeworkDomainService
             CompletionRate = periodDays > 0 ? Math.Round(Math.Min((double)actualDays / periodDays, 1d), 4) : 0,
             LastSubmittedOn = submitted
                 .Where(s => s.SubmittedAt.HasValue)
-                .OrderByDescending(s => s.SubDate)
-                .Select(s => s.SubDate)
-                .FirstOrDefault()
+                .Max(s => (DateOnly?)s.SubDate)
         };
     }
 

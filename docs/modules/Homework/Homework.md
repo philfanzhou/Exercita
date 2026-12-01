@@ -220,7 +220,8 @@ Calendar responses are direct objects containing `requiredDays`, `windowStart`,
 `windowEnd` and `submissions`. Each day has `date`, `status` (`submitted` or
 `absent`), `imageCount` and `imagePaths`; absent days have no images. Progress
 responses are direct arrays of `studentId`, `studentName`, `actualDays`,
-`requiredDays`, `completionRate` and `lastSubmittedOn`. These responses do not use
+`requiredDays`, `completionRate` and `lastSubmittedOn`. The last submission date is
+null when the student has no timestamped submission. These responses do not use
 the Normal success envelope.
 
 A teacher calendar may start from a historical batch's representative homework
