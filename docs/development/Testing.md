@@ -48,9 +48,9 @@
 
 ### PeriodicCheckInDomainServiceTests
 
-覆盖 PeriodicCheckIn 5 个方法 + CalculateScore 评分引擎：
-- CreatePeriodicTask / GetCalendar / DailySubmit / GetStudentsProgress / ReviewPeriodic
-- CalculateScore（8 个评分场景：全勤、半勤、缺勤、迟到、window absence、overdue 等）
+覆盖周期打卡的创建、提交和查询：
+- CreatePeriodicTaskAsync / DailySubmitAsync / GetCalendarAsync
+- GetStudentProgressAsync / GetStudentCalendarForTeacherAsync
 
 ### VocabularyPlanDomainServiceTests
 

@@ -16,7 +16,7 @@ public static class PeriodicCheckInEndpoints
         var student = app.MapGroup("/api/student/homework");
 
         admin.MapPost("/periodic", CreatePeriodicTask);
-        admin.MapGet("/{id:guid}/students-progress", GetStudentsProgress);
+        admin.MapGet("/{id:guid}/students-progress", GetStudentProgress);
         admin.MapGet("/{id:guid}/student-calendar", GetStudentCalendarForTeacher);
 
         student.MapGet("/{id:guid}/calendar", GetCalendar);
@@ -73,8 +73,6 @@ public static class PeriodicCheckInEndpoints
     private static async Task<IResult> DailySubmit(
         Guid id, [FromBody] DailySubmitRequest request, HomeworkDomainService service)
     {
-        // Server-side input validation: must not rely on the client alone.
-        // imagePaths must contain at least one and at most nine entries.
         if (request.ImagePaths == null || request.ImagePaths.Count == 0)
             return Results.BadRequest(new { success = false, message = "At least one image is required", errorCode = "HOMEWORK_IMAGE_OR_COMMENT_REQUIRED" });
         if (request.ImagePaths.Count > 9)
@@ -99,7 +97,7 @@ public static class PeriodicCheckInEndpoints
         }
     }
 
-    private static async Task<IResult> GetStudentsProgress(
+    private static async Task<IResult> GetStudentProgress(
         Guid id, Guid studentId, HomeworkDomainService service)
     {
         if (studentId == Guid.Empty)
@@ -154,7 +152,6 @@ public static class PeriodicCheckInEndpoints
     }
 }
 
-// Request DTOs
 public class CreatePeriodicTaskRequest
 {
     public Guid? Id { get; set; }
