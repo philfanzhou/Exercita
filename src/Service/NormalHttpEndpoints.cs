@@ -25,7 +25,7 @@ public static class NormalHttpEndpoints
         group.MapPost("/{id:guid}/submit", SubmitAsync);
         group.MapPost("/{id:guid}/review", ReviewAsync);
         group.MapPost("/{id:guid}/annotations", SaveAnnotationAsync);
-        app.MapGet("/api/admin/homework/teacher/tasks", GetTeacherTasksAsync);
+        app.MapGet("/api/admin/homework/teacher/tasks", GetTeacherTasksForStudentAsync);
     }
 
     // Internal reservation: unclaimed promoted images remain eligible for durable cleanup.
@@ -322,7 +322,7 @@ public static class NormalHttpEndpoints
         }
     }
 
-    private static async Task<IResult> GetTeacherTasksAsync(
+    private static async Task<IResult> GetTeacherTasksForStudentAsync(
         [FromQuery] string? studentId,
         [FromQuery] int? subject,
         [FromQuery] int? status,
@@ -333,8 +333,6 @@ public static class NormalHttpEndpoints
     {
         var normalizedPage = page is null or <= 0 ? 1 : page.Value;
         var normalizedSize = size is null or <= 0 ? 20 : Math.Min(size.Value, 100);
-        if (string.IsNullOrWhiteSpace(studentId))
-            return HomeworkHttpResponse.BadRequest("HOMEWORK_STUDENT_IDS_REQUIRED", "请选择学生");
 
         try
         {

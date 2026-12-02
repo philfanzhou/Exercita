@@ -192,7 +192,7 @@ public partial class HomeworkDomainService
     }
 
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
-        string studentId, int subject, int status, string? homeworkType, int page, int size)
+        string? studentId, int subject, int status, string? homeworkType, int page, int size)
     {
         if (string.IsNullOrWhiteSpace(studentId))
             throw new HomeworkValidationException("HOMEWORK_STUDENT_IDS_REQUIRED", "请选择学生");
