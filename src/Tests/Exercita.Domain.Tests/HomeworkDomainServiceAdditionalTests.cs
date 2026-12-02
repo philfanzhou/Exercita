@@ -48,46 +48,17 @@ public class HomeworkDomainServiceAdditionalTests
         result.detail.AssignmentInstructions.Should().Be("only comments");
     }
 
-    [Fact]
-    public async Task CreateHomeworkAsync_WithBoundarySubject0_CreatesSuccessfully()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    public async Task CreateHomeworkAsync_WithBoundarySubject_CreatesSuccessfully(int subject)
     {
-        var homework = new HomeworkModel { TeacherId = TeacherId, StudentId = "student-1", Subject = 0 };
+        var homework = new HomeworkModel { TeacherId = TeacherId, StudentId = "student-1", Subject = subject };
 
         var result = await _service.CreateHomeworkAsync(homework, new List<string> { "img.jpg" }, null);
 
         result.homework.Should().NotBeNull();
-        result.homework.Subject.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task CreateHomeworkAsync_WithBoundarySubject9_CreatesSuccessfully()
-    {
-        var homework = new HomeworkModel { TeacherId = TeacherId, StudentId = "student-1", Subject = 9 };
-
-        var result = await _service.CreateHomeworkAsync(homework, new List<string> { "img.jpg" }, null);
-
-        result.homework.Should().NotBeNull();
-        result.homework.Subject.Should().Be(9);
-    }
-
-    [Fact]
-    public async Task CreateHomeworkAsync_WithBoundaryGrade0_CreatesSuccessfully()
-    {
-        var homework = new HomeworkModel { TeacherId = TeacherId, StudentId = "student-1", Subject = 1 };
-
-        var result = await _service.CreateHomeworkAsync(homework, new List<string> { "img.jpg" }, null);
-
-        result.homework.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task CreateHomeworkAsync_WithBoundaryGrade12_CreatesSuccessfully()
-    {
-        var homework = new HomeworkModel { TeacherId = TeacherId, StudentId = "student-1", Subject = 1 };
-
-        var result = await _service.CreateHomeworkAsync(homework, new List<string> { "img.jpg" }, null);
-
-        result.homework.Should().NotBeNull();
+        result.homework.Subject.Should().Be(subject);
     }
 
     [Fact]
