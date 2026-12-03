@@ -99,11 +99,11 @@ public class NormalHttpEndpointsTests
         return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc })!)!;
     }
 
-    private static async Task<IResult> InvokeGetTeacherTasksAsync(
+    private static async Task<IResult> InvokeGetTeacherTasksForStudentAsync(
         string? studentId, int? subject, int? status, string? homeworkType, int? page, int? size,
         HomeworkDomainService svc)
     {
-        var method = typeof(NormalHttpEndpoints).GetMethod("GetTeacherTasksAsync",
+        var method = typeof(NormalHttpEndpoints).GetMethod("GetTeacherTasksForStudentAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
         return (IResult)await ((Task<IResult>)method.Invoke(
             null, new object?[] { studentId, subject, status, homeworkType, page, size, svc })!)!;
@@ -206,7 +206,7 @@ public class NormalHttpEndpointsTests
     [Theory]
     [InlineData(1, 1)]
     [InlineData(int.MaxValue, 107374183)]
-    public async Task GetTeacherTasksAsync_ReturnsStatusCountsBesideItemsAndPageMeta(int totalCount, int expectedPages)
+    public async Task GetTeacherTasksForStudentAsync_ReturnsStatusCountsBesideItemsAndPageMeta(int totalCount, int expectedPages)
     {
         var studentId = Guid.NewGuid().ToString();
         var items = new List<TeacherTaskSummaryModel>
@@ -217,7 +217,7 @@ public class NormalHttpEndpointsTests
         _mockHomeworkRepo.Setup(repository => repository.GetStudentTasksAsync(studentId, 0, 0, null, 1, 20))
             .ReturnsAsync((items, totalCount, statusCounts));
 
-        var result = await InvokeGetTeacherTasksAsync(studentId, null, null, null, null, null, _domainService);
+        var result = await InvokeGetTeacherTasksForStudentAsync(studentId, null, null, null, null, null, _domainService);
         var env = ResponseEnvelope.Read(result);
         var data = env.Data!;
         var dataType = data.GetType();
@@ -232,10 +232,10 @@ public class NormalHttpEndpointsTests
     }
 
     [Fact]
-    public async Task ListEndpointsRejectOffsetsThatWouldWrapBackToTheFirstPage()
+    public async Task TeacherTaskListRejectsOffsetsThatWouldWrapBackToTheFirstPage()
     {
         // With two rows per page the offset is 2^32 - 4, which wraps to -4 in Int32.
-        var tasks = await InvokeGetTeacherTasksAsync("student", null, null, null, int.MaxValue, 2, _domainService);
+        var tasks = await InvokeGetTeacherTasksForStudentAsync("student", null, null, null, int.MaxValue, 2, _domainService);
         var envelope = ResponseEnvelope.Read(tasks);
         envelope.StatusCode.Should().Be(400);
         envelope.ErrorCode.Should().Be("HOMEWORK_INVALID_PAGINATION");
@@ -243,9 +243,9 @@ public class NormalHttpEndpointsTests
     }
 
     [Fact]
-    public async Task GetTeacherTasksAsync_MissingStudentId_Returns_400_HOMEWORK_STUDENT_IDS_REQUIRED()
+    public async Task GetTeacherTasksForStudentAsync_MissingStudentId_Returns_400_HOMEWORK_STUDENT_IDS_REQUIRED()
     {
-        var result = await InvokeGetTeacherTasksAsync(" ", null, null, null, null, null, _domainService);
+        var result = await InvokeGetTeacherTasksForStudentAsync(" ", null, null, null, null, null, _domainService);
         var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();
