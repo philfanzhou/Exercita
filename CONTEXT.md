@@ -9,8 +9,11 @@ A learning task assigned by a Teacher to one Student. Historical assignments may
 _Avoid_: Submission、Mistake Item
 
 **Assignment Attachment**:
-An image or reference link supplied by the Teacher as part of a Normal Homework or Periodic Check-In assignment. It is independent of the Student's Submission and may contain multiple ordered items.
+An image, reference link or published worksheet supplied by the Teacher as part of a Normal Homework or Periodic Check-In assignment. It is independent of the Student's Submission and may contain multiple ordered items.
 _Avoid_: Submission Image、Annotation Document
+
+**Question-bank Worksheet**:
+An ordered selection of distinct catalog question IDs rendered into one A4 PDF. The approved file belongs to one Normal Homework assignment and remains printable independently of later catalog changes.
 
 **Assignment Creator**:
 The Teacher who assigned the Homework and may edit it while managing its Student. Only this Teacher may delete it, and only before any Student Submission exists.

@@ -2,6 +2,12 @@
 
 The Host serves HTTP/1 on port 5009. A trusted portal handles authentication, authorization and caller identity. Keep the Host on an internal network.
 
+## Question-bank worksheet storage and rendering
+
+Provision a private SeaweedFS S3 bucket. Set `Worksheets:Storage:Endpoint`, `Bucket`, `AccessKey` and `SecretKey` under the same storage section. The optional `Region` defaults to `us-east-1`. The service account needs read, write and delete access to `homework/worksheets/`. Configure `Worksheets:ImageOrigins` with a comma-separated list of trusted catalog image origins. The browser receives files only through the portal. Back up both PostgreSQL and the bucket. Cleanup removes expired unpublished previews and deleted assignments' objects.
+
+The host image includes Node, Chromium, KaTeX and CJK fonts. For a source checkout run `npm ci --prefix src/Host/renderer`, install a compatible Chromium browser and configure `Worksheets:RendererPath` to the renderer directory and `Worksheets:Chromium` to the browser executable. Verify a preview containing a formula and an image, then compare the student download with the preview.
+
 ## Container
 
 From the repository root:

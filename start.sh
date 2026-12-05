@@ -10,5 +10,7 @@ docker run -d \
   -p "${BIND_ADDRESS:-127.0.0.1}:${PORT:-5009}:5009" \
   -e TZ="${TZ:-Asia/Shanghai}" \
   -e CONSUL_HTTP_ADDR -e CONSUL_TOKEN -e CONSUL_KV_PREFIX \
+  -e Worksheets__Storage__Endpoint -e Worksheets__Storage__Bucket -e Worksheets__Storage__Region \
+  -e Worksheets__Storage__AccessKey -e Worksheets__Storage__SecretKey -e Worksheets__ImageOrigins \
   -e Database__Name -e ConnectionStrings__Default -e StudentService__Url \
   "${IMAGE_NAME:-exercita:local}"

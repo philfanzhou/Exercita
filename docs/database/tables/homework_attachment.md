@@ -46,6 +46,10 @@ The latter protects an edit based on an older detail view. EF also checks
 `updated_at` for submit/edit/delete races. PostgreSQL rollback covers the main
 row, attachment changes, student submissions and cleanup inserts together.
 
+## Generated worksheet
+
+The companion `homework_worksheet` table uses the worksheet UUID as its primary key and eventual normal homework ID. It records the teacher, student, subject, preview title, ordered distinct question IDs, byte length, expiry and publication hash. The service derives the private object key from the worksheet UUID. A zero byte length marks an incomplete upload. The hash allows a retried publication with the same assignment fields to return the same assignment. Generated PDFs are exposed in the attachment read model as `kind: worksheet`. They are backed by private SeaweedFS objects.
+
 ## Upgrade and rollout
 
 The initializer creates both tables and adds the two homework columns

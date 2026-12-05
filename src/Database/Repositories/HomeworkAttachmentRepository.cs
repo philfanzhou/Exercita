@@ -21,9 +21,15 @@ public class HomeworkAttachmentRepository(HomeworkDbContext db) : IHomeworkAttac
                 ImagePath = path, NextAttemptAt = DateTimeOffset.UtcNow.AddHours(1) });
     }
 
-    public async Task<List<HomeworkAttachmentModel>> GetAsync(Guid homeworkId) =>
-        (await db.HomeworkAttachments.AsNoTracking().Where(a => a.HomeworkId == homeworkId)
+    public async Task<List<HomeworkAttachmentModel>> GetAsync(Guid homeworkId)
+    {
+        var attachments = (await db.HomeworkAttachments.AsNoTracking().Where(a => a.HomeworkId == homeworkId)
             .OrderBy(a => a.SortOrder).ThenBy(a => a.Id).ToListAsync()).Adapt<List<HomeworkAttachmentModel>>();
+        var worksheet = await db.Worksheets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == homeworkId && w.PublicationHash != null);
+        if (worksheet != null) attachments.Add(new() { Id = worksheet.Id, HomeworkId = homeworkId,
+            Kind = "worksheet", DisplayName = worksheet.Title + ".pdf", SortOrder = attachments.Count });
+        return attachments;
+    }
 
     public async Task ReplaceAsync(HomeworkModel homework, List<HomeworkAttachmentModel> attachments)
     {

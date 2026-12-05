@@ -52,6 +52,31 @@ public sealed class HomeworkAssignmentPostgresTests
     }
 
     [PostgresFact]
+    public async Task WorksheetPreviewIsHiddenUntilPublishedAndSurvivesAttachmentEdits()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var db = new HomeworkDbContext(options);
+            var homework = await SeedAsync(db);
+            var sheet = new WorksheetEntity { Id = homework.Id, TeacherId = homework.TeacherId!.Value,
+                StudentId = Guid.Parse(homework.StudentId), Subject = homework.Subject, Title = homework.Title!,
+                QuestionIds = [Guid.NewGuid()], ExpiresAt = DateTimeOffset.UtcNow.AddDays(1), ByteLength = 100 };
+            db.Worksheets.Add(sheet);
+            await db.SaveChangesAsync();
+            var repository = new HomeworkAttachmentRepository(db);
+            (await repository.GetAsync(homework.Id)).Should().BeEmpty();
+            sheet.PublicationHash = "published";
+            await db.SaveChangesAsync();
+            await repository.ReplaceAsync(homework, []);
+            await db.SaveChangesAsync();
+            var file = (await repository.GetAsync(homework.Id)).Should().ContainSingle().Subject;
+            file.Kind.Should().Be("worksheet");
+            file.Id.Should().Be(homework.Id);
+            file.DisplayName.Should().Be(homework.Title + ".pdf");
+        });
+    }
+
+    [PostgresFact]
     public async Task SubmissionWinsRace_DeleteRollsBackAttachmentRemovalAndCleanupQueue()
     {
         await WithDatabase(async options =>

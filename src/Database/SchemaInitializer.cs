@@ -156,6 +156,7 @@ internal static class SchemaInitializer
     {
         return tableName switch
         {
+            "homework_worksheet" => WorksheetSchema.Sql,
             "homework_attachment" => HomeworkAttachmentSchema.AttachmentsSql,
             "homework_image_cleanup" => HomeworkAttachmentSchema.CleanupSql,
             "homework" => @"

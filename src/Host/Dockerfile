@@ -20,7 +20,20 @@ COPY src src
 
 RUN dotnet publish "src/Host/Exercita.Host.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false --no-restore
 
+FROM node:22-bookworm-slim AS renderer
+WORKDIR /renderer
+COPY src/Host/renderer/package*.json ./
+RUN npm ci --omit=dev
+COPY src/Host/renderer/render.cjs ./
+
 FROM base AS final
+USER root
+COPY --from=renderer /usr/local/bin/node /usr/local/bin/node
+COPY --from=renderer /renderer /app/renderer
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/worksheet-browsers
+RUN node /app/renderer/node_modules/playwright-core/cli.js install --with-deps chromium --only-shell \
+    && apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/publish .
 
