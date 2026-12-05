@@ -12,6 +12,7 @@ public partial class HomeworkDbContext : DbContext
     {
     }
 
+    public DbSet<WorksheetEntity> Worksheets => Set<WorksheetEntity>();
     public DbSet<HomeworkEntity> Homeworks { get; set; } = null!;
     public DbSet<HomeworkDetailEntity> HomeworkDetails { get; set; } = null!;
     public DbSet<HomeworkProcessLogEntity> HomeworkProcessLogs { get; set; } = null!;

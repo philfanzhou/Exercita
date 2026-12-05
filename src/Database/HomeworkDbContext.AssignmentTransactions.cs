@@ -9,7 +9,7 @@ public partial class HomeworkDbContext
 
     // Serialize reference writes and physical cleanup across requests and worker instances.
     // The transaction is committed only by the shared unit-of-work save, never by a repository.
-    internal async Task LockAssignmentAsync(Guid id, CancellationToken ct = default)
+    public async Task LockAssignmentAsync(Guid id, CancellationToken ct = default)
     {
         if (!Database.IsNpgsql()) return;
         _assignmentTransaction ??= await Database.BeginTransactionAsync(ct);

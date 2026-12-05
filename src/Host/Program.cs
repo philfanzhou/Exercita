@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Exercita.Host.Worksheets;
 using Microsoft.EntityFrameworkCore;
 using Exercita.Database;
 using Exercita.Database.Repositories;
@@ -52,6 +53,10 @@ builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<HomeworkDomainService>();
 
+builder.Services.AddSingleton<WorksheetFiles>();
+builder.Services.AddSingleton<WorksheetRenderer>();
+builder.Services.AddHostedService<WorksheetCleanup>();
+
 var app = builder.Build();
 
 app.Logger.LogInformation("Exercita Service starting");
@@ -88,6 +93,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapNormalHttpEndpoints();
+app.MapWorksheets();
 app.MapPeriodicCheckInEndpoints();
 app.MapVocabularyPlanEndpoints();
 app.MapGet("/", () => "Homework WebAPI host is running.");
