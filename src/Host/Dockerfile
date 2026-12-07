@@ -20,7 +20,7 @@ COPY src src
 
 RUN dotnet publish "src/Host/Exercita.Host.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false --no-restore
 
-FROM node:22-bookworm-slim AS renderer
+FROM node:26-bookworm-slim AS renderer
 WORKDIR /renderer
 COPY src/Host/renderer/package*.json ./
 RUN npm ci --omit=dev
