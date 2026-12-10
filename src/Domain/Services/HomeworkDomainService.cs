@@ -112,7 +112,7 @@ public partial class HomeworkDomainService
         if (homework == null) return false;
         if (homework.StudentId != studentId) return false;
         if (homework.HomeworkType != HomeworkTypeConstants.Normal)
-            throw new HomeworkValidationException("HOMEWORK_NOT_NORMAL", "作业类型不是一次性作业");
+            throw NotNormalTypeError();
         if (homework.Status != (int)HomeworkStatus.Pending
             && homework.Status != (int)HomeworkStatus.Submitted
             && homework.Status != (int)HomeworkStatus.Reviewed)
@@ -138,7 +138,7 @@ public partial class HomeworkDomainService
 
         var detail = await _details.GetByHomeworkIdAsync(homeworkId);
         if (detail == null)
-            throw new HomeworkValidationException("HOMEWORK_DETAIL_NOT_FOUND", "作业详情不存在");
+            throw DetailNotFoundError();
 
         var mergedPaths = detail.ImagePaths
             .Concat(normalizedPaths)
@@ -210,6 +210,20 @@ public partial class HomeworkDomainService
         if ((long)(page - 1) * size > int.MaxValue)
             throw new HomeworkValidationException("HOMEWORK_INVALID_PAGINATION", "Pagination offset is too large.");
     }
+
+    // Shared domain validation failures. Keeping the error code and message in one place
+    // stops the same rule from drifting between the partial service files.
+    private static HomeworkValidationException NotNormalTypeError()
+        => new("HOMEWORK_NOT_NORMAL", "作业类型不是一次性作业");
+
+    private static HomeworkValidationException DetailNotFoundError()
+        => new("HOMEWORK_DETAIL_NOT_FOUND", "作业详情不存在");
+
+    private static HomeworkValidationException AnnotationConflictError()
+        => new("HOMEWORK_ANNOTATION_CONFLICT", "批注数据已经变化，请刷新后重试");
+
+    private static HomeworkValidationException InvalidAnnotationFormatError()
+        => new("HOMEWORK_INVALID_ANNOTATION", "批注数据格式无效");
 
     private static void ValidateAssignment(HomeworkModel homework,
         List<string>? imagePaths, string? instructions)
