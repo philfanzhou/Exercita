@@ -16,7 +16,7 @@ public partial class HomeworkDomainService
         if (!Guid.TryParse(reviewerId, out var reviewerGuid) || reviewerGuid == Guid.Empty)
             throw new HomeworkValidationException("HOMEWORK_FORBIDDEN", "无法识别批阅教师");
         if (homework.HomeworkType != HomeworkTypeConstants.Normal)
-            throw new HomeworkValidationException("HOMEWORK_NOT_NORMAL", "作业类型不是一次性作业");
+            throw NotNormalTypeError();
         if (homework.Status is not ((int)HomeworkStatus.Submitted) and not ((int)HomeworkStatus.Reviewed))
             throw new HomeworkValidationException("HOMEWORK_INVALID_STATUS", "只有已提交或已批阅作业可以批阅");
 
@@ -25,7 +25,7 @@ public partial class HomeworkDomainService
 
         var detail = await _details.GetByHomeworkIdAsync(homeworkId);
         if (detail == null)
-            throw new HomeworkValidationException("HOMEWORK_DETAIL_NOT_FOUND", "作业详情不存在");
+            throw DetailNotFoundError();
 
         var isUpdate = homework.Status == (int)HomeworkStatus.Reviewed;
         var previousGradeValue = detail.GradeValue ?? detail.Score;

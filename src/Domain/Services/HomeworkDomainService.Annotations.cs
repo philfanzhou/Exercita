@@ -25,12 +25,12 @@ public partial class HomeworkDomainService
         if (teacherId == Guid.Empty)
             throw new HomeworkValidationException("HOMEWORK_FORBIDDEN", "无法识别批改教师");
         if (homework.HomeworkType != HomeworkTypeConstants.Normal)
-            throw new HomeworkValidationException("HOMEWORK_NOT_NORMAL", "作业类型不是一次性作业");
+            throw NotNormalTypeError();
         if (homework.Status is not ((int)HomeworkStatus.Submitted) and not ((int)HomeworkStatus.Reviewed))
             throw new HomeworkValidationException("HOMEWORK_INVALID_STATUS", "只有已提交作业可以添加批注");
 
         var detail = await _details.GetByHomeworkIdAsync(homeworkId)
-            ?? throw new HomeworkValidationException("HOMEWORK_DETAIL_NOT_FOUND", "作业详情不存在");
+            ?? throw DetailNotFoundError();
         var normalizedSource = sourceImagePath.Trim();
         if (!detail.ImagePaths.Contains(normalizedSource, StringComparer.Ordinal))
             throw new HomeworkValidationException("HOMEWORK_INVALID_IMAGE_PATH", "批注原图不属于该作业");
@@ -41,7 +41,7 @@ public partial class HomeworkDomainService
         if (annotation == null)
         {
             if (baseEditToken.HasValue)
-                throw new HomeworkValidationException("HOMEWORK_ANNOTATION_CONFLICT", "批注数据已经变化，请刷新后重试");
+                throw AnnotationConflictError();
             annotation = new HomeworkAnnotationModel
             {
                 Id = Guid.NewGuid(),
@@ -60,7 +60,7 @@ public partial class HomeworkDomainService
 
         if (!baseEditToken.HasValue || annotation.EditToken != baseEditToken.Value)
         {
-            throw new HomeworkValidationException("HOMEWORK_ANNOTATION_CONFLICT", "批注数据已经变化，请刷新后重试");
+            throw AnnotationConflictError();
         }
 
         var expectedEditToken = annotation.EditToken;
@@ -69,7 +69,7 @@ public partial class HomeworkDomainService
         annotation.UpdatedBy = teacherId;
         annotation.UpdatedAt = now;
         if (!await repository.TryUpdateAsync(annotation, expectedEditToken))
-            throw new HomeworkValidationException("HOMEWORK_ANNOTATION_CONFLICT", "批注数据已经变化，请刷新后重试");
+            throw AnnotationConflictError();
         return annotation;
     }
 
@@ -84,11 +84,11 @@ public partial class HomeworkDomainService
                 || !document.RootElement.TryGetProperty("marks", out var marks)
                 || marks.ValueKind != JsonValueKind.Array
                 || marks.GetArrayLength() > 2000)
-                throw new HomeworkValidationException("HOMEWORK_INVALID_ANNOTATION", "批注数据格式无效");
+                throw InvalidAnnotationFormatError();
         }
         catch (JsonException)
         {
-            throw new HomeworkValidationException("HOMEWORK_INVALID_ANNOTATION", "批注数据格式无效");
+            throw InvalidAnnotationFormatError();
         }
     }
 }
