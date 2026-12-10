@@ -231,8 +231,8 @@ public partial class HomeworkDomainService
         if (string.IsNullOrWhiteSpace(homework.StudentId))
             errors.Add("作业缺少学生ID");
 
-        if (homework.Subject < 0 || homework.Subject > 9)
-            errors.Add("作业学科值无效（有效范围：0-9）");
+        if (!SubjectRange.IsValid(homework.Subject))
+            errors.Add($"作业学科值无效（有效范围：{SubjectRange.MinSubject}-{SubjectRange.MaxSubject}）");
 
         // Normal homework creation does not require images or comments.
         // Submission validation remains in SubmitHomeworkAsync.

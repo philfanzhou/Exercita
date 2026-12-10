@@ -31,8 +31,8 @@ public partial class HomeworkDomainService
         if (startDate == default)
             throw new HomeworkValidationException("HOMEWORK_INVALID_DATE", "Start date is invalid");
 
-        if (subject < 0 || subject > 9)
-            throw new HomeworkValidationException("HOMEWORK_INVALID_SUBJECT", "Subject value invalid (valid: 0-9)");
+        if (!SubjectRange.IsValid(subject))
+            throw new HomeworkValidationException("HOMEWORK_INVALID_SUBJECT", $"Subject value invalid (valid: {SubjectRange.MinSubject}-{SubjectRange.MaxSubject})");
 
         CheckInWindowEnd(startDate, periodDays);
 

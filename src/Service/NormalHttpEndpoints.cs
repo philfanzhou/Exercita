@@ -48,8 +48,8 @@ public static class NormalHttpEndpoints
         if (string.IsNullOrWhiteSpace(request.StudentId))
             return HomeworkHttpResponse.BadRequest("HOMEWORK_STUDENT_IDS_REQUIRED", "缺少学生ID");
 
-        if (request.Subject < 0 || request.Subject > 9)
-            return HomeworkHttpResponse.BadRequest("HOMEWORK_INVALID_SUBJECT", "学科值无效（有效范围：0-9）");
+        if (!SubjectRange.IsValid(request.Subject))
+            return HomeworkHttpResponse.BadRequest("HOMEWORK_INVALID_SUBJECT", $"学科值无效（有效范围：{SubjectRange.MinSubject}-{SubjectRange.MaxSubject}）");
 
         if (!Guid.TryParse(request.TeacherId, out var teacherId) || teacherId == Guid.Empty)
             return HomeworkHttpResponse.BadRequest("HOMEWORK_TEACHER_ID_REQUIRED", "缺少教师ID");
