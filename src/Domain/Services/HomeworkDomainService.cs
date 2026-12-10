@@ -182,9 +182,8 @@ public partial class HomeworkDomainService
         string studentId, int subject, int status, int page, int size,
         DateTimeOffset? createdFrom = null, DateTimeOffset? createdBefore = null)
     {
-        if (page <= 0) page = 1;
-        if (size <= 0) size = 10;
-        if (size > 100) size = 100;
+        page = Paging.NormalizePage(page);
+        size = Paging.NormalizeSize(size, Paging.DefaultListSize);
 
         var range = HomeworkDateRange.Create(createdFrom, createdBefore);
         ValidatePageOffset(page, size);
@@ -196,9 +195,8 @@ public partial class HomeworkDomainService
     {
         if (string.IsNullOrWhiteSpace(studentId))
             throw new HomeworkValidationException("HOMEWORK_STUDENT_IDS_REQUIRED", "请选择学生");
-        if (page <= 0) page = 1;
-        if (size <= 0) size = 20;
-        if (size > 100) size = 100;
+        page = Paging.NormalizePage(page);
+        size = Paging.NormalizeSize(size, Paging.DefaultTeacherTaskSize);
 
         ValidatePageOffset(page, size);
         return await _homework.GetStudentTasksAsync(

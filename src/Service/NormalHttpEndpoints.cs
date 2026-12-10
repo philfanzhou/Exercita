@@ -183,13 +183,8 @@ public static class NormalHttpEndpoints
         HomeworkDomainService service)
     {
         // Keep pagination normalization aligned with HomeworkDomainService.
-        var normalizedPage = (page is null or <= 0) ? 1 : page.Value;
-        var normalizedSize = size switch
-        {
-            null or <= 0 => 10,
-            > 100 => 100,
-            _ => size.Value
-        };
+        var normalizedPage = Paging.NormalizePage(page);
+        var normalizedSize = Paging.NormalizeSize(size, Paging.DefaultListSize);
 
         try
         {
@@ -331,8 +326,8 @@ public static class NormalHttpEndpoints
         [FromQuery] int? size,
         HomeworkDomainService service)
     {
-        var normalizedPage = page is null or <= 0 ? 1 : page.Value;
-        var normalizedSize = size is null or <= 0 ? 20 : Math.Min(size.Value, 100);
+        var normalizedPage = Paging.NormalizePage(page);
+        var normalizedSize = Paging.NormalizeSize(size, Paging.DefaultTeacherTaskSize);
 
         try
         {
