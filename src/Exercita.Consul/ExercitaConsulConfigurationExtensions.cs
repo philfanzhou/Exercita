@@ -60,16 +60,12 @@ public static class ExercitaConsulConfigurationExtensions
                 catch (Exception cacheEx)
                 {
                     var mergedError = $"{ex.Message}; cache load failed: {cacheEx.Message}";
-                    ExercitaConsulRuntimeState.Instance.MarkFallback("AppSettings", mergedError, 0, prefixes, options.CacheDirectory);
-                    StartupDiagnosticsFormatter.WriteBootstrap(
-                        $"Consul KV fallback: Source=AppSettings, CacheDirectory={options.CacheDirectory}, Error={StartupDiagnosticsFormatter.SummarizeError(mergedError)}");
+                    ReportAppSettingsFallback(options, prefixes, mergedError);
                     return builder;
                 }
             }
 
-            ExercitaConsulRuntimeState.Instance.MarkFallback("AppSettings", ex.Message, 0, prefixes, options.CacheDirectory);
-            StartupDiagnosticsFormatter.WriteBootstrap(
-                $"Consul KV fallback: Source=AppSettings, CacheDirectory={options.CacheDirectory}, Error={StartupDiagnosticsFormatter.SummarizeError(ex.Message)}");
+            ReportAppSettingsFallback(options, prefixes, ex.Message);
             return builder;
         }
     }
@@ -95,5 +91,15 @@ public static class ExercitaConsulConfigurationExtensions
         {
             builder.Add(replaySource);
         }
+    }
+
+    private static void ReportAppSettingsFallback(
+        ExercitaConsulOptions options,
+        IReadOnlyList<string> prefixes,
+        string error)
+    {
+        ExercitaConsulRuntimeState.Instance.MarkFallback("AppSettings", error, 0, prefixes, options.CacheDirectory);
+        StartupDiagnosticsFormatter.WriteBootstrap(
+            $"Consul KV fallback: Source=AppSettings, CacheDirectory={options.CacheDirectory}, Error={StartupDiagnosticsFormatter.SummarizeError(error)}");
     }
 }
