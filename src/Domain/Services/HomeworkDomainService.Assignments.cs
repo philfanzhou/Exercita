@@ -6,6 +6,24 @@ namespace Exercita.Domain.Services;
 
 public partial class HomeworkDomainService
 {
+    /// <summary>Largest number of attachments one assignment may carry in total.</summary>
+    private const int MaxAttachmentCount = 19;
+
+    /// <summary>Largest number of attachments of kind "image" one assignment may carry.</summary>
+    private const int MaxImageAttachmentCount = 9;
+
+    /// <summary>Largest number of attachments of kind "link" one assignment may carry.</summary>
+    private const int MaxLinkAttachmentCount = 10;
+
+    /// <summary>Largest number of characters accepted in an assignment title.</summary>
+    private const int MaxTitleLength = 200;
+
+    /// <summary>Largest number of characters accepted in an attachment display name.</summary>
+    private const int MaxAttachmentDisplayNameLength = 200;
+
+    /// <summary>Largest number of characters accepted in a link URL.</summary>
+    private const int MaxLinkUrlLength = 2048;
+
     private readonly IHomeworkAttachmentRepository? _attachmentRepository;
     private readonly IHomeworkImageCleaner? _imageCleaner;
     private IHomeworkAttachmentRepository AttachmentRepository => _attachmentRepository
@@ -60,8 +78,8 @@ public partial class HomeworkDomainService
         EnsureAssignmentOwner(homework, update.ActorId);
         if (update.ExpectedVersion.HasValue && update.ExpectedVersion != homework.AssignmentVersion)
             throw new HomeworkValidationException("HOMEWORK_CONFLICT", "Homework changed; reload before editing");
-        if (update.Title != null && (string.IsNullOrWhiteSpace(update.Title) || update.Title.Trim().Length > 200))
-            throw new HomeworkValidationException("HOMEWORK_INVALID_TITLE", "Title must contain 1 to 200 characters");
+        if (update.Title != null && (string.IsNullOrWhiteSpace(update.Title) || update.Title.Trim().Length > MaxTitleLength))
+            throw new HomeworkValidationException("HOMEWORK_INVALID_TITLE", $"Title must contain 1 to {MaxTitleLength} characters");
         var instructions = update.AssignmentInstructions == null ? null : NormalizeInstructions(update.AssignmentInstructions);
         var attachments = update.Attachments == null ? null : ValidateAttachments(homework, update.Attachments);
         var changesWindow = (update.PeriodDays.HasValue && update.PeriodDays != homework.PeriodDays)
@@ -132,16 +150,16 @@ public partial class HomeworkDomainService
         if (attachments == null) return new();
         if (attachments.Any(a => a == null))
             throw new HomeworkValidationException("HOMEWORK_INVALID_ATTACHMENT", "Attachment is required");
-        if (attachments.Count > 19 || attachments.Count(a => a.Kind == "image") > 9
-            || attachments.Count(a => a.Kind == "link") > 10)
-            throw new HomeworkValidationException("HOMEWORK_INVALID_ATTACHMENT_COUNT", "At most 9 images and 10 links are allowed");
+        if (attachments.Count > MaxAttachmentCount || attachments.Count(a => a.Kind == "image") > MaxImageAttachmentCount
+            || attachments.Count(a => a.Kind == "link") > MaxLinkAttachmentCount)
+            throw new HomeworkValidationException("HOMEWORK_INVALID_ATTACHMENT_COUNT", $"At most {MaxImageAttachmentCount} images and {MaxLinkAttachmentCount} links are allowed");
         var paths = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<HomeworkAttachmentModel>();
         foreach (var input in attachments)
         {
             var attachment = new HomeworkAttachmentModel { HomeworkId = homework.Id, Kind = input.Kind,
                 DisplayName = input.DisplayName?.Trim(), SortOrder = result.Count };
-            if (attachment.DisplayName?.Length > 200)
+            if (attachment.DisplayName?.Length > MaxAttachmentDisplayNameLength)
                 throw new HomeworkValidationException("HOMEWORK_INVALID_ATTACHMENT", "Attachment name is too long");
             if (input.Kind == "image")
             {
@@ -155,7 +173,7 @@ public partial class HomeworkDomainService
             else if (input.Kind == "link")
             {
                 var url = input.Url?.Trim();
-                if (url == null || url.Length > 2048 || input.ImagePath != null
+                if (url == null || url.Length > MaxLinkUrlLength || input.ImagePath != null
                     || url.Any(char.IsControl) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
                     || uri.Scheme is not ("http" or "https") || string.IsNullOrEmpty(uri.Host) || uri.UserInfo.Length > 0)
                     throw new HomeworkValidationException("HOMEWORK_INVALID_LINK", "Links must be absolute HTTP or HTTPS URLs without credentials");

@@ -246,7 +246,7 @@ public partial class HomeworkDomainService
             errors.Add("作业图片和备注不能同时为空，至少需要提供一项");
 
         if (imagePaths?.Count > MaxSubmissionImageCount)
-            errors.Add("作业图片不能超过9张");
+            errors.Add($"作业图片不能超过{MaxSubmissionImageCount}张");
 
         if (errors.Count > 0)
             throw new HomeworkValidationException(string.Join("; ", errors));
