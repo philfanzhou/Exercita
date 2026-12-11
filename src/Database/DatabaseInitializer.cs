@@ -165,26 +165,38 @@ public static class DatabaseInitializer
     }
 
     /// <summary>
+    /// Runs one idempotent index statement on a dedicated connection, then logs the outcome.
+    /// </summary>
+    private static async Task ExecuteIndexCommandAsync(
+        HomeworkDbContext context,
+        string commandText,
+        Action logEnsured)
+    {
+        await context.Database.OpenConnectionAsync();
+        try
+        {
+            await using var cmd = context.Database.GetDbConnection().CreateCommand();
+            cmd.CommandText = commandText;
+            await cmd.ExecuteNonQueryAsync();
+            logEnsured();
+        }
+        finally
+        {
+            await context.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>
     /// Creates an index idempotently after its target columns exist.
     /// </summary>
     private static async Task EnsureIndexAsync(
         HomeworkDbContext context, ILogger logger,
         string indexName, string tableName, string columnName)
     {
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            await using var cmd = context.Database.GetDbConnection().CreateCommand();
-            cmd.CommandText = $@"
+        await ExecuteIndexCommandAsync(context, $@"
                 CREATE INDEX IF NOT EXISTS {indexName}
-                ON {tableName} ({columnName})";
-            await cmd.ExecuteNonQueryAsync();
-            logger.LogInformation("Ensured index {Index} on {Table}({Column})", indexName, tableName, columnName);
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
-        }
+                ON {tableName} ({columnName})",
+            () => logger.LogInformation("Ensured index {Index} on {Table}({Column})", indexName, tableName, columnName));
     }
 
     private static async Task EnsureCompositeIndexAsync(
@@ -194,18 +206,9 @@ public static class DatabaseInitializer
         string tableName,
         string columns)
     {
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            await using var cmd = context.Database.GetDbConnection().CreateCommand();
-            cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {indexName} ON {tableName} ({columns})";
-            await cmd.ExecuteNonQueryAsync();
-            logger.LogInformation("Ensured index {Index} on {Table}", indexName, tableName);
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
-        }
+        await ExecuteIndexCommandAsync(context,
+            $"CREATE INDEX IF NOT EXISTS {indexName} ON {tableName} ({columns})",
+            () => logger.LogInformation("Ensured index {Index} on {Table}", indexName, tableName));
     }
 
     /// <summary>
@@ -220,19 +223,9 @@ public static class DatabaseInitializer
         string columns,
         string predicate)
     {
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            await using var cmd = context.Database.GetDbConnection().CreateCommand();
-            cmd.CommandText =
-                $"CREATE UNIQUE INDEX IF NOT EXISTS {indexName} ON {tableName} ({columns}) WHERE {predicate}";
-            await cmd.ExecuteNonQueryAsync();
-            logger.LogInformation("Ensured partial unique index {Index} on {Table}", indexName, tableName);
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
-        }
+        await ExecuteIndexCommandAsync(context,
+            $"CREATE UNIQUE INDEX IF NOT EXISTS {indexName} ON {tableName} ({columns}) WHERE {predicate}",
+            () => logger.LogInformation("Ensured partial unique index {Index} on {Table}", indexName, tableName));
     }
 
     private static async Task MigrateAnnotationsAsync(
