@@ -5,6 +5,12 @@ namespace Exercita.Domain.Services;
 
 public partial class HomeworkDomainService
 {
+    /// <summary>Largest accepted annotation document payload, in characters.</summary>
+    private const int MaxDocumentJsonLength = 1_000_000;
+
+    /// <summary>Largest number of annotation marks one document may carry.</summary>
+    private const int MaxAnnotationMarkCount = 2000;
+
     public async Task<List<HomeworkAnnotationModel>> GetAnnotationsAsync(Guid homeworkId)
     {
         if (_annotationRepository == null) return new List<HomeworkAnnotationModel>();
@@ -75,7 +81,7 @@ public partial class HomeworkDomainService
 
     private static void ValidateDocument(string documentJson)
     {
-        if (string.IsNullOrWhiteSpace(documentJson) || documentJson.Length > 1_000_000)
+        if (string.IsNullOrWhiteSpace(documentJson) || documentJson.Length > MaxDocumentJsonLength)
             throw new HomeworkValidationException("HOMEWORK_INVALID_ANNOTATION", "批注数据为空或过大");
         try
         {
@@ -83,7 +89,7 @@ public partial class HomeworkDomainService
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("marks", out var marks)
                 || marks.ValueKind != JsonValueKind.Array
-                || marks.GetArrayLength() > 2000)
+                || marks.GetArrayLength() > MaxAnnotationMarkCount)
                 throw InvalidAnnotationFormatError();
         }
         catch (JsonException)

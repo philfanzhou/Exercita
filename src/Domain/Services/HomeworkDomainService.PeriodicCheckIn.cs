@@ -5,6 +5,12 @@ namespace Exercita.Domain.Services;
 
 public partial class HomeworkDomainService
 {
+    /// <summary>Highest completion rate a fully submitted task can reach.</summary>
+    private const double MaximumCompletionRate = 1d;
+
+    /// <summary>Decimal places kept in the reported completion rate.</summary>
+    private const int CompletionRateDecimalPlaces = 4;
+
     private static DateOnly CheckInWindowEnd(DateOnly start, int periodDays)
     {
         var end = (long)start.DayNumber + periodDays - 1;
@@ -244,7 +250,9 @@ public partial class HomeworkDomainService
             StudentId = studentId.ToString(),
             ActualDays = actualDays,
             RequiredDays = periodDays,
-            CompletionRate = periodDays > 0 ? Math.Round(Math.Min((double)actualDays / periodDays, 1d), 4) : 0,
+            CompletionRate = periodDays > 0
+                ? Math.Round(Math.Min((double)actualDays / periodDays, MaximumCompletionRate), CompletionRateDecimalPlaces)
+                : 0,
             LastSubmittedOn = submitted
                 .Where(s => s.SubmittedAt.HasValue)
                 .Max(s => (DateOnly?)s.SubDate)
