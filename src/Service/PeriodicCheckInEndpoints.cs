@@ -8,6 +8,15 @@ namespace Exercita.Service;
 
 public static class PeriodicCheckInEndpoints
 {
+    /// <summary>Maximum number of images one daily check-in submission may carry.</summary>
+    private const int MaxDailySubmissionImageCount = 9;
+
+    /// <summary>Lowest accepted timezone offset in minutes (UTC-12:00).</summary>
+    private const int MinTimezoneOffsetMinutes = -720;
+
+    /// <summary>Highest accepted timezone offset in minutes (UTC+14:00).</summary>
+    private const int MaxTimezoneOffsetMinutes = 840;
+
     public static void MapPeriodicCheckInEndpoints(this WebApplication app)
     {
         // The BFF is the authorization boundary. This internal service trusts canonical inputs
@@ -75,14 +84,12 @@ public static class PeriodicCheckInEndpoints
     {
         if (request.ImagePaths == null || request.ImagePaths.Count == 0)
             return Results.BadRequest(new { success = false, message = "At least one image is required", errorCode = "HOMEWORK_IMAGE_OR_COMMENT_REQUIRED" });
-        if (request.ImagePaths.Count > 9)
+        if (request.ImagePaths.Count > MaxDailySubmissionImageCount)
             return Results.BadRequest(new { success = false, message = "At most nine images are allowed", errorCode = "HOMEWORK_INVALID_IMAGE_COUNT" });
 
         // timezoneOffsetMinutes: minutes to add to UTC to get local time (positive east of UTC).
         // Valid timezone offsets range from -12:00 to +14:00 (-720 to +840 minutes).
-        const int minOffsetMinutes = -720;
-        const int maxOffsetMinutes = 840;
-        if (request.TimezoneOffsetMinutes < minOffsetMinutes || request.TimezoneOffsetMinutes > maxOffsetMinutes)
+        if (request.TimezoneOffsetMinutes < MinTimezoneOffsetMinutes || request.TimezoneOffsetMinutes > MaxTimezoneOffsetMinutes)
             return Results.BadRequest(new { success = false, message = "Timezone offset is out of range", errorCode = "HOMEWORK_INVALID_TIMEZONE" });
 
         try
