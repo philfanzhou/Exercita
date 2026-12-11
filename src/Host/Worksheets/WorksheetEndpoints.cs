@@ -11,6 +11,21 @@ namespace Exercita.Host.Worksheets;
 
 public static class WorksheetEndpoints
 {
+    /// <summary>Lowest accepted worksheet subject code.</summary>
+    private const int MinWorksheetSubject = 1;
+
+    /// <summary>Highest accepted worksheet subject code.</summary>
+    private const int MaxWorksheetSubject = 9;
+
+    /// <summary>Largest number of characters accepted in a worksheet title.</summary>
+    private const int MaxTitleLength = 100;
+
+    /// <summary>Largest number of questions one worksheet may contain.</summary>
+    private const int MaxQuestionCount = 100;
+
+    /// <summary>Days a rendered preview stays valid before it expires.</summary>
+    private const int PreviewExpiryDays = 1;
+
     public static void MapWorksheets(this WebApplication app)
     {
         var group = app.MapGroup("/api/homework/worksheets");
@@ -24,14 +39,14 @@ public static class WorksheetEndpoints
     private static async Task<IResult> PreviewAsync(WorksheetPreviewRequest request, WorksheetRenderer renderer,
         WorksheetFiles files, HomeworkDbContext db, CancellationToken ct)
     {
-        if (request.TeacherId == Guid.Empty || request.StudentId == Guid.Empty || request.Subject is < 1 or > 9 ||
-            string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 100 || request.Questions is not { Count: > 0 and <= 100 } ||
+        if (request.TeacherId == Guid.Empty || request.StudentId == Guid.Empty || request.Subject is < MinWorksheetSubject or > MaxWorksheetSubject ||
+            string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > MaxTitleLength || request.Questions is not { Count: > 0 and <= MaxQuestionCount } ||
             request.Questions.Any(q => q == null || q.Id == Guid.Empty || q.Subject != request.Subject))
             return HomeworkHttpResponse.BadRequest("WORKSHEET_INVALID", "Invalid worksheet selection.");
         var questions = request.Questions.DistinctBy(q => q.Id).ToList();
         var sheet = new WorksheetEntity { Id = Guid.NewGuid(), TeacherId = request.TeacherId, StudentId = request.StudentId,
             Subject = request.Subject, Title = request.Title.Trim(), QuestionIds = questions.Select(q => q.Id).ToArray(),
-            ExpiresAt = DateTimeOffset.UtcNow.AddDays(1) };
+            ExpiresAt = DateTimeOffset.UtcNow.AddDays(PreviewExpiryDays) };
         byte[] bytes;
         try { bytes = await renderer.RenderAsync(request with { Questions = questions, Title = sheet.Title }, ct); }
         catch (Exception e) when (!ct.IsCancellationRequested && e is InvalidDataException or OperationCanceledException or IOException)
