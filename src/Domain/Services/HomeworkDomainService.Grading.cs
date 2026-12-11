@@ -8,6 +8,21 @@ public partial class HomeworkDomainService
     private const decimal DefaultMaxScore = 100m;
     private const decimal MaximumAllowedScore = 10_000m;
 
+    /// <summary>Smallest accepted maximum score of a points-graded homework.</summary>
+    private const decimal MinimumAllowedScore = 0.01m;
+
+    /// <summary>Highest accepted grade value of a percentage-graded homework.</summary>
+    private const decimal MaximumPercentageGrade = 100m;
+
+    /// <summary>Lowest accepted grade value of every grading scheme.</summary>
+    private const decimal MinimumGradeValue = 0m;
+
+    /// <summary>Highest grade value that may be mirrored into the legacy 100-point score.</summary>
+    private const decimal MaximumLegacyScore = 100m;
+
+    /// <summary>Decimal places kept when a score or grade value is rounded for comparison.</summary>
+    private const int MaxScoreDecimalPlaces = 2;
+
     public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
         string? reviewComments, decimal? gradeValue)
     {
@@ -88,13 +103,13 @@ public partial class HomeworkDomainService
         if (gradingType == GradingTypeConstants.Points)
         {
             var maxScore = homework.MaxScore ?? DefaultMaxScore;
-            if (maxScore < 0.01m
+            if (maxScore < MinimumAllowedScore
                 || maxScore > MaximumAllowedScore
-                || decimal.Round(maxScore, 2) != maxScore)
+                || decimal.Round(maxScore, MaxScoreDecimalPlaces) != maxScore)
             {
                 throw new HomeworkValidationException(
                     "HOMEWORK_INVALID_MAX_SCORE",
-                    "满分必须在0.01到10000之间，且最多保留两位小数");
+                    $"满分必须在{MinimumAllowedScore.ToString(CultureInfo.InvariantCulture)}到{MaximumAllowedScore.ToString(CultureInfo.InvariantCulture)}之间，且最多保留两位小数");
             }
 
             homework.MaxScore = maxScore;
@@ -120,7 +135,7 @@ public partial class HomeworkDomainService
 
         if (!gradeValue.HasValue)
             throw new HomeworkValidationException("HOMEWORK_GRADE_VALUE_REQUIRED", "请填写批阅结果");
-        if (decimal.Round(gradeValue.Value, 2) != gradeValue.Value)
+        if (decimal.Round(gradeValue.Value, MaxScoreDecimalPlaces) != gradeValue.Value)
         {
             throw new HomeworkValidationException(
                 "HOMEWORK_INVALID_GRADE_VALUE",
@@ -128,9 +143,9 @@ public partial class HomeworkDomainService
         }
 
         var maximum = homework.GradingType == GradingTypeConstants.Percentage
-            ? 100m
+            ? MaximumPercentageGrade
             : homework.MaxScore ?? DefaultMaxScore;
-        if (gradeValue.Value < 0m || gradeValue.Value > maximum)
+        if (gradeValue.Value < MinimumGradeValue || gradeValue.Value > maximum)
         {
             throw new HomeworkValidationException(
                 "HOMEWORK_INVALID_GRADE_VALUE",
@@ -143,7 +158,7 @@ public partial class HomeworkDomainService
            && homework.MaxScore == DefaultMaxScore
            && gradeValue.HasValue
            && decimal.Truncate(gradeValue.Value) == gradeValue.Value
-           && gradeValue.Value is >= 0m and <= 100m;
+           && gradeValue.Value is >= MinimumGradeValue and <= MaximumLegacyScore;
 
     private static string BuildReviewLogDetails(
         bool isUpdate,
