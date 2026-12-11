@@ -11,12 +11,24 @@ public sealed record WorksheetPreviewRequest(Guid TeacherId, Guid StudentId, int
 
 public sealed class WorksheetRenderer(IConfiguration configuration)
 {
-    private readonly SemaphoreSlim slots = new(2);
+    /// <summary>Number of worksheet renderings allowed to run at the same time.</summary>
+    private const int MaxConcurrentRenders = 2;
+
+    /// <summary>Seconds a single worksheet rendering may run before it is cancelled.</summary>
+    private const int RenderTimeoutSeconds = 60;
+
+    /// <summary>Smallest accepted renderer output; a shorter output means the renderer failed.</summary>
+    private const int MinRenderedBytes = 5;
+
+    /// <summary>Largest accepted renderer output (32 MiB).</summary>
+    private const int MaxRenderedBytes = 32 * 1024 * 1024;
+
+    private readonly SemaphoreSlim slots = new(MaxConcurrentRenders);
 
     public async Task<byte[]> RenderAsync(WorksheetPreviewRequest request, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(TimeSpan.FromSeconds(RenderTimeoutSeconds));
         var token = timeout.Token;
         await slots.WaitAsync(token);
         try
@@ -35,7 +47,7 @@ public sealed class WorksheetRenderer(IConfiguration configuration)
             await JsonSerializer.SerializeAsync(process.StandardInput.BaseStream, request, JsonSerializerOptions.Web, token);
             process.StandardInput.Close();
             await Task.WhenAll(process.WaitForExitAsync(token), read, error);
-            if (process.ExitCode != 0 || output.Length < 5 || output.Length > 32 * 1024 * 1024)
+            if (process.ExitCode != 0 || output.Length < MinRenderedBytes || output.Length > MaxRenderedBytes)
                 throw new InvalidDataException("Worksheet rendering failed.");
             return output.ToArray();
         }

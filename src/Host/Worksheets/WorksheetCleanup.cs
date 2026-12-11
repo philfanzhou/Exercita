@@ -5,9 +5,15 @@ namespace Exercita.Host.Worksheets;
 
 public sealed class WorksheetCleanup(IServiceScopeFactory scopes, ILogger<WorksheetCleanup> logger) : BackgroundService
 {
+    /// <summary>Minutes between two cleanup passes over the worksheet table.</summary>
+    private const int CleanupIntervalMinutes = 10;
+
+    /// <summary>Number of worksheets removed by one cleanup pass.</summary>
+    private const int CleanupBatchSize = 100;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(CleanupIntervalMinutes));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
@@ -17,7 +23,7 @@ public sealed class WorksheetCleanup(IServiceScopeFactory scopes, ILogger<Worksh
                 var now = DateTimeOffset.UtcNow;
                 var candidates = db.Worksheets.Where(w => (w.PublicationHash == null && w.ExpiresAt <= now) ||
                     (w.PublicationHash != null && !db.Homeworks.Any(h => h.Id == w.Id && h.DeletedAt == null)));
-                foreach (var id in await candidates.OrderBy(w => w.ExpiresAt).Select(w => w.Id).Take(100).ToListAsync(stoppingToken))
+                foreach (var id in await candidates.OrderBy(w => w.ExpiresAt).Select(w => w.Id).Take(CleanupBatchSize).ToListAsync(stoppingToken))
                 {
                     await db.LockAssignmentAsync(id, stoppingToken);
                     var sheet = await candidates.SingleOrDefaultAsync(w => w.Id == id, stoppingToken);
