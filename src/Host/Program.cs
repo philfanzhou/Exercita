@@ -21,6 +21,8 @@ var consulRuntimeState = ExercitaConsulRuntimeState.Instance;
 // HTTP listen port is hardcoded to 5009 (not configurable via Endpoints:Http).
 // host port mapping is controlled by start.sh: -p ${Port}:5009.
 const int httpPort = 5009;
+const int studentServiceTimeoutSeconds = 10;
+const string defaultPostgreSqlPort = "5432";
 
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -47,7 +49,7 @@ builder.Services.AddScoped<IHomeworkAttachmentRepository, HomeworkAttachmentRepo
 builder.Services.AddHttpClient<IHomeworkImageCleaner, HomeworkImageCleaner>(client =>
 {
     client.BaseAddress = new Uri((builder.Configuration["StudentService:Url"] ?? "http://localhost:5005").TrimEnd('/') + "/");
-    client.Timeout = TimeSpan.FromSeconds(10);
+    client.Timeout = TimeSpan.FromSeconds(studentServiceTimeoutSeconds);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -75,7 +77,7 @@ if (!string.IsNullOrEmpty(connectionString))
     var pool = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
     app.Logger.LogInformation("Database pool: {Pool}", StartupDiagnosticsFormatter.SummarizePostgreSqlPool(
         pool.MaxPoolSize, pool.MinPoolSize, pool.ConnectionIdleLifetime, pool.ConnectionPruningInterval, pool.Timeout, pool.Pooling));
-    app.Logger.LogInformation("Database: PostgreSQL {Host}:{Port}/{Database}", csb["Host"], csb.TryGetValue("Port", out var dbPort) ? dbPort : "5432", csb["Database"]);
+    app.Logger.LogInformation("Database: PostgreSQL {Host}:{Port}/{Database}", csb["Host"], csb.TryGetValue("Port", out var dbPort) ? dbPort : defaultPostgreSqlPort, csb["Database"]);
 }
 app.Logger.LogInformation(
     "Effective configuration diagnostics: PostgreSqlHost={PostgreSqlHost}, PostgreSqlPort={PostgreSqlPort}, PostgreSqlUsername={PostgreSqlUsername}, PostgreSqlPassword={PostgreSqlPassword}, DatabaseName={DatabaseName}",
