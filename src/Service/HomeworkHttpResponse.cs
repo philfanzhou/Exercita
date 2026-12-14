@@ -32,7 +32,7 @@ public static class HomeworkHttpResponse
     /// 403 Forbidden。
     /// </summary>
     public static IResult Forbidden(string errorCode, string message)
-        => Results.Json(new { success = false, errorCode, message }, statusCode: (int)HttpStatusCode.Forbidden);
+        => JsonError(HttpStatusCode.Forbidden, errorCode, message);
 
     /// <summary>
     /// 404 Not Found。
@@ -44,6 +44,8 @@ public static class HomeworkHttpResponse
     /// 409 Conflict。
     /// </summary>
     public static IResult Conflict(string errorCode, string message)
-        => Results.Json(new { success = false, errorCode, message }, statusCode: (int)HttpStatusCode.Conflict);
+        => JsonError(HttpStatusCode.Conflict, errorCode, message);
 
+    private static IResult JsonError(HttpStatusCode statusCode, string errorCode, string message)
+        => Results.Json(new { success = false, errorCode, message }, statusCode: (int)statusCode);
 }
