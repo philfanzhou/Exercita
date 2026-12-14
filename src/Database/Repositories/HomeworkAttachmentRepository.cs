@@ -9,6 +9,8 @@ namespace Exercita.Database.Repositories;
 
 public class HomeworkAttachmentRepository(HomeworkDbContext db) : IHomeworkAttachmentRepository
 {
+    private const int UploadReservationHours = 1;
+
     public async Task RegisterUploadsAsync(Guid homeworkId, string studentId, List<string> paths)
     {
         await db.LockAssignmentAsync(homeworkId);
@@ -18,7 +20,7 @@ public class HomeworkAttachmentRepository(HomeworkDbContext db) : IHomeworkAttac
         db.HomeworkImageCleanup.RemoveRange(previous);
         foreach (var path in paths.Distinct(StringComparer.Ordinal))
             db.HomeworkImageCleanup.Add(new() { HomeworkId = homeworkId, StudentId = studentId,
-                ImagePath = path, NextAttemptAt = DateTimeOffset.UtcNow.AddHours(1) });
+                ImagePath = path, NextAttemptAt = DateTimeOffset.UtcNow.AddHours(UploadReservationHours) });
     }
 
     public async Task<List<HomeworkAttachmentModel>> GetAsync(Guid homeworkId)
