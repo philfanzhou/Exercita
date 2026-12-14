@@ -2,6 +2,8 @@ namespace Exercita.Consul;
 
 public static class StartupDiagnosticsFormatter
 {
+    private const int MaxErrorLength = 240;
+
     public static string SummarizePostgreSqlPool(int maximum, int minimum, int idleSeconds, int pruningSeconds, int timeoutSeconds, bool pooling) =>
         $"MaximumPoolSize={maximum}, MinimumPoolSize={minimum}, IdleLifetimeSeconds={idleSeconds}, PruningIntervalSeconds={pruningSeconds}, ConnectionTimeoutSeconds={timeoutSeconds}, Pooling={pooling}";
 
@@ -31,7 +33,7 @@ public static class StartupDiagnosticsFormatter
             return "<none>";
         }
 
-        return error.Length <= 240 ? error : $"{error[..240]}...";
+        return error.Length <= MaxErrorLength ? error : $"{error[..MaxErrorLength]}...";
     }
 
     public static void WriteBootstrap(string message)
