@@ -5,6 +5,10 @@ namespace Exercita.Consul;
 
 public sealed class ExercitaConsulCacheService : IDisposable
 {
+    private const string CacheFileName = "cache.json";
+    private const string MetadataFileName = "cache.metadata.json";
+    private const string TemporaryFileSuffix = ".tmp";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -23,8 +27,8 @@ public sealed class ExercitaConsulCacheService : IDisposable
     {
         _cacheDirectory = cacheDirectory;
         _consulAddress = consulAddress;
-        _cacheFilePath = Path.Combine(cacheDirectory, "cache.json");
-        _metadataFilePath = Path.Combine(cacheDirectory, "cache.metadata.json");
+        _cacheFilePath = Path.Combine(cacheDirectory, CacheFileName);
+        _metadataFilePath = Path.Combine(cacheDirectory, MetadataFileName);
         _logger = logger;
     }
 
@@ -59,7 +63,7 @@ public sealed class ExercitaConsulCacheService : IDisposable
         {
             Directory.CreateDirectory(_cacheDirectory);
 
-            var tmpPath = _cacheFilePath + ".tmp";
+            var tmpPath = _cacheFilePath + TemporaryFileSuffix;
             var json = JsonSerializer.Serialize(data, JsonOptions);
             File.WriteAllText(tmpPath, json);
 
@@ -75,7 +79,7 @@ public sealed class ExercitaConsulCacheService : IDisposable
                 KeyCount = data.Count
             };
             var metaJson = JsonSerializer.Serialize(metadata, JsonOptions);
-            var metaTmp = _metadataFilePath + ".tmp";
+            var metaTmp = _metadataFilePath + TemporaryFileSuffix;
             File.WriteAllText(metaTmp, metaJson);
 
             CommitFile(metaTmp, _metadataFilePath);
