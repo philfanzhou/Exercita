@@ -37,14 +37,7 @@ public static class PeriodicCheckInEndpoints
         HomeworkDomainService service)
     {
         if (!request.TeacherId.HasValue || request.TeacherId.Value == Guid.Empty)
-        {
-            return Results.BadRequest(new
-            {
-                success = false,
-                message = "Teacher ID is required",
-                errorCode = "HOMEWORK_TEACHER_ID_REQUIRED",
-            });
-        }
+            return BadRequestEnvelope("HOMEWORK_TEACHER_ID_REQUIRED", "Teacher ID is required");
 
         try
         {
@@ -83,14 +76,14 @@ public static class PeriodicCheckInEndpoints
         Guid id, [FromBody] DailySubmitRequest request, HomeworkDomainService service)
     {
         if (request.ImagePaths == null || request.ImagePaths.Count == 0)
-            return Results.BadRequest(new { success = false, message = "At least one image is required", errorCode = "HOMEWORK_IMAGE_OR_COMMENT_REQUIRED" });
+            return BadRequestEnvelope("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED", "At least one image is required");
         if (request.ImagePaths.Count > MaxDailySubmissionImageCount)
-            return Results.BadRequest(new { success = false, message = "At most nine images are allowed", errorCode = "HOMEWORK_INVALID_IMAGE_COUNT" });
+            return BadRequestEnvelope("HOMEWORK_INVALID_IMAGE_COUNT", "At most nine images are allowed");
 
         // timezoneOffsetMinutes: minutes to add to UTC to get local time (positive east of UTC).
         // Valid timezone offsets range from -12:00 to +14:00 (-720 to +840 minutes).
         if (request.TimezoneOffsetMinutes < MinTimezoneOffsetMinutes || request.TimezoneOffsetMinutes > MaxTimezoneOffsetMinutes)
-            return Results.BadRequest(new { success = false, message = "Timezone offset is out of range", errorCode = "HOMEWORK_INVALID_TIMEZONE" });
+            return BadRequestEnvelope("HOMEWORK_INVALID_TIMEZONE", "Timezone offset is out of range");
 
         try
         {
@@ -108,7 +101,7 @@ public static class PeriodicCheckInEndpoints
         Guid id, Guid studentId, HomeworkDomainService service)
     {
         if (studentId == Guid.Empty)
-            return Results.BadRequest(new { success = false, message = "Student ID is required", errorCode = "HOMEWORK_STUDENT_IDS_REQUIRED" });
+            return BadRequestEnvelope("HOMEWORK_STUDENT_IDS_REQUIRED", "Student ID is required");
 
         try
         {
@@ -130,7 +123,7 @@ public static class PeriodicCheckInEndpoints
         Guid id, Guid studentId, HomeworkDomainService service)
     {
         if (studentId == Guid.Empty)
-            return Results.BadRequest(new { success = false, message = "Student ID is required", errorCode = "HOMEWORK_STUDENT_IDS_REQUIRED" });
+            return BadRequestEnvelope("HOMEWORK_STUDENT_IDS_REQUIRED", "Student ID is required");
 
         try
         {
@@ -142,6 +135,9 @@ public static class PeriodicCheckInEndpoints
             return MapDomainException(ex);
         }
     }
+
+    private static IResult BadRequestEnvelope(string errorCode, string message)
+        => Results.BadRequest(new { success = false, message, errorCode });
 
     /// <summary>
     /// Maps a structured <see cref="HomeworkValidationException"/> to an IResult using its
