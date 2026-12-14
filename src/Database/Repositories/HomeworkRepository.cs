@@ -150,41 +150,8 @@ public class HomeworkRepository : IHomeworkRepository
             rows = rows.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal && h.Status == status).ToList();
 
         var homeworkIds = rows.Select(h => h.Id).ToList();
-        var normalThumbnailByHomework = (await _dbContext.HomeworkDetails
-                .AsNoTracking()
-                .Where(detail => homeworkIds.Contains(detail.HomeworkId))
-                .Select(detail => new { detail.HomeworkId, detail.ImagePaths })
-                .ToListAsync())
-            .Select(detail => new
-            {
-                detail.HomeworkId,
-                ThumbnailImagePath = detail.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
-            })
-            .Where(detail => detail.ThumbnailImagePath != null)
-            .ToDictionary(detail => detail.HomeworkId, detail => detail.ThumbnailImagePath!);
-
-        var periodicThumbnailByHomework = (await _dbContext.HomeworkDailySubmissions
-                .AsNoTracking()
-                .Where(submission => homeworkIds.Contains(submission.HomeworkId))
-                .OrderBy(submission => submission.SubDate)
-                .ThenBy(submission => submission.SubmittedAt)
-                .ThenBy(submission => submission.CreatedAt)
-                .Select(submission => new
-                {
-                    submission.HomeworkId,
-                    submission.ImagePaths,
-                })
-                .ToListAsync())
-            .GroupBy(submission => submission.HomeworkId)
-            .Select(group => new
-            {
-                HomeworkId = group.Key,
-                ThumbnailImagePath = group
-                    .SelectMany(submission => submission.ImagePaths)
-                    .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
-            })
-            .Where(submission => submission.ThumbnailImagePath != null)
-            .ToDictionary(submission => submission.HomeworkId, submission => submission.ThumbnailImagePath!);
+        var normalThumbnailByHomework = await GetNormalThumbnailIndexAsync(homeworkIds);
+        var periodicThumbnailByHomework = await GetPeriodicThumbnailIndexAsync(homeworkIds);
 
         var summaries = new List<TeacherTaskSummaryModel>();
         summaries.AddRange(rows
@@ -241,5 +208,45 @@ public class HomeworkRepository : IHomeworkRepository
             .ToList();
         var totalCount = ordered.Count;
         return (ordered.Skip((page - 1) * size).Take(size).ToList(), totalCount, statusCounts);
+    }
+
+    // First non-empty image path on the Normal submission detail row, keyed by homework.
+    private async Task<Dictionary<Guid, string>> GetNormalThumbnailIndexAsync(List<Guid> homeworkIds)
+    {
+        var details = await _dbContext.HomeworkDetails.AsNoTracking()
+            .Where(detail => homeworkIds.Contains(detail.HomeworkId))
+            .Select(detail => new { detail.HomeworkId, detail.ImagePaths })
+            .ToListAsync();
+        return details
+            .Select(detail => new
+            {
+                detail.HomeworkId,
+                ThumbnailImagePath = detail.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+            })
+            .Where(detail => detail.ThumbnailImagePath != null)
+            .ToDictionary(detail => detail.HomeworkId, detail => detail.ThumbnailImagePath!);
+    }
+
+    // First non-empty image across the daily submissions of a PeriodicCheckIn batch, in calendar order.
+    private async Task<Dictionary<Guid, string>> GetPeriodicThumbnailIndexAsync(List<Guid> homeworkIds)
+    {
+        var submissions = await _dbContext.HomeworkDailySubmissions.AsNoTracking()
+            .Where(submission => homeworkIds.Contains(submission.HomeworkId))
+            .OrderBy(submission => submission.SubDate)
+            .ThenBy(submission => submission.SubmittedAt)
+            .ThenBy(submission => submission.CreatedAt)
+            .Select(submission => new { submission.HomeworkId, submission.ImagePaths })
+            .ToListAsync();
+        return submissions
+            .GroupBy(submission => submission.HomeworkId)
+            .Select(group => new
+            {
+                HomeworkId = group.Key,
+                ThumbnailImagePath = group
+                    .SelectMany(submission => submission.ImagePaths)
+                    .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+            })
+            .Where(submission => submission.ThumbnailImagePath != null)
+            .ToDictionary(submission => submission.HomeworkId, submission => submission.ThumbnailImagePath!);
     }
 }
