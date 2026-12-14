@@ -29,6 +29,39 @@ internal static class SchemaInitializer
         HomeworkDbContext context, ILogger logger)
     {
         var entityTypes = context.Model.GetEntityTypes();
+        var missingTables = await FindMissingTablesAsync(context, entityTypes);
+
+        if (missingTables.Count == 0)
+        {
+            return;
+        }
+
+        // Create missing parent tables before their dependants.
+        var orderedMissingTables = OrderByDependencies(entityTypes, missingTables);
+
+        logger.LogWarning("检测到缺失的数据库表：{Tables}，正在按 FK 依赖顺序自动修复：{OrderedTables}",
+            string.Join(", ", missingTables), string.Join(", ", orderedMissingTables));
+
+        foreach (var tableName in orderedMissingTables)
+        {
+            var sql = GetTableCreationSql(tableName);
+            if (sql != null)
+            {
+                // Declarative DDL contains literal JSON/function braces, not EF format placeholders.
+                await context.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{", StringComparison.Ordinal)
+                    .Replace("}", "}}", StringComparison.Ordinal));
+                logger.LogInformation("已创建缺失的表：{Table}", tableName);
+            }
+            else
+            {
+                logger.LogError("无法自动创建表 {Table}：缺少建表SQL定义，请手动创建", tableName);
+            }
+        }
+    }
+
+    private static async Task<List<string>> FindMissingTablesAsync(
+        HomeworkDbContext context, IEnumerable<IEntityType> entityTypes)
+    {
         var missingTables = new List<string>();
 
         await context.Database.OpenConnectionAsync();
@@ -65,32 +98,7 @@ internal static class SchemaInitializer
             await context.Database.CloseConnectionAsync();
         }
 
-        if (missingTables.Count == 0)
-        {
-            return;
-        }
-
-        // Create missing parent tables before their dependants.
-        var orderedMissingTables = OrderByDependencies(entityTypes, missingTables);
-
-        logger.LogWarning("检测到缺失的数据库表：{Tables}，正在按 FK 依赖顺序自动修复：{OrderedTables}",
-            string.Join(", ", missingTables), string.Join(", ", orderedMissingTables));
-
-        foreach (var tableName in orderedMissingTables)
-        {
-            var sql = GetTableCreationSql(tableName);
-            if (sql != null)
-            {
-                // Declarative DDL contains literal JSON/function braces, not EF format placeholders.
-                await context.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{", StringComparison.Ordinal)
-                    .Replace("}", "}}", StringComparison.Ordinal));
-                logger.LogInformation("已创建缺失的表：{Table}", tableName);
-            }
-            else
-            {
-                logger.LogError("无法自动创建表 {Table}：缺少建表SQL定义，请手动创建", tableName);
-            }
-        }
+        return missingTables;
     }
 
     private static List<string> OrderByDependencies(
