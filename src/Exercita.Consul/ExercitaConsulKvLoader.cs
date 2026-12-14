@@ -7,6 +7,10 @@ namespace Exercita.Consul;
 public sealed class ExercitaConsulKvLoader
 {
     private const string CommentPropertyName = "__comment";
+    private const string TokenHeaderName = "X-Consul-Token";
+
+    /// <summary>Base milliseconds of the linear delay between Consul KV read attempts.</summary>
+    private const int RetryDelayMilliseconds = 250;
     private readonly ExercitaConsulOptions _options;
     private readonly HttpMessageHandler? _handler;
 
@@ -103,7 +107,7 @@ public sealed class ExercitaConsulKvLoader
             using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
             if (!string.IsNullOrWhiteSpace(_options.Token))
             {
-                request.Headers.Add("X-Consul-Token", _options.Token);
+                request.Headers.Add(TokenHeaderName, _options.Token);
             }
 
             try
@@ -143,7 +147,7 @@ public sealed class ExercitaConsulKvLoader
             }
             catch when (attempt < maxRetries)
             {
-                Thread.Sleep(250 * attempt);
+                Thread.Sleep(RetryDelayMilliseconds * attempt);
             }
         }
     }
