@@ -30,14 +30,8 @@ public sealed class ExercitaConsulRuntimeState
     {
         lock (_sync)
         {
-            Enabled = true;
-            Source = source;
-            LastError = null;
-            KeyCount = keyCount;
-            LastLoadedAt = DateTimeOffset.UtcNow;
+            ApplySnapshot(source, null, keyCount, prefixes, cacheDirectory);
             LastSuccessfulLoadAt = LastLoadedAt;
-            LoadedPrefixes = prefixes;
-            CacheDirectory = cacheDirectory;
         }
     }
 
@@ -45,13 +39,18 @@ public sealed class ExercitaConsulRuntimeState
     {
         lock (_sync)
         {
-            Enabled = true;
-            Source = source;
-            LastError = error;
-            KeyCount = keyCount;
-            LastLoadedAt = DateTimeOffset.UtcNow;
-            LoadedPrefixes = prefixes;
-            CacheDirectory = cacheDirectory;
+            ApplySnapshot(source, error, keyCount, prefixes, cacheDirectory);
         }
+    }
+
+    private void ApplySnapshot(string source, string? error, int keyCount, IReadOnlyList<string> prefixes, string cacheDirectory)
+    {
+        Enabled = true;
+        Source = source;
+        LastError = error;
+        KeyCount = keyCount;
+        LastLoadedAt = DateTimeOffset.UtcNow;
+        LoadedPrefixes = prefixes;
+        CacheDirectory = cacheDirectory;
     }
 }
