@@ -8,13 +8,16 @@ namespace Exercita.Database;
 public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogger<HomeworkImageCleaner> logger)
     : IHomeworkImageCleaner
 {
+    private const int MaxCleanupBatchSize = 100;
+    private const int RetryDelayMinutes = 1;
+
     public async Task<bool> CleanAsync(Guid? homeworkId = null, CancellationToken cancellationToken = default)
     {
         var query = db.HomeworkImageCleanup.AsQueryable();
         if (homeworkId.HasValue) query = query.Where(item => item.HomeworkId == homeworkId);
         var now = DateTimeOffset.UtcNow;
         var pending = await query.AsNoTracking().Where(item => item.NextAttemptAt == null || item.NextAttemptAt <= now)
-            .OrderBy(item => item.CreatedAt).Take(100).ToListAsync(cancellationToken);
+            .OrderBy(item => item.CreatedAt).Take(MaxCleanupBatchSize).ToListAsync(cancellationToken);
         foreach (var candidate in pending.GroupBy(item => new { item.HomeworkId, item.StudentId }))
         {
             await db.LockAssignmentAsync(candidate.Key.HomeworkId, cancellationToken);
@@ -48,7 +51,7 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
                 foreach (var item in group)
                 {
                     db.Entry(item).State = EntityState.Unchanged;
-                    item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(1);
+                    item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(RetryDelayMinutes);
                 }
                 await db.SaveChangesAsync(cancellationToken);
             }

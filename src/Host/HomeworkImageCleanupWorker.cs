@@ -5,9 +5,11 @@ namespace Exercita.Host;
 public sealed class HomeworkImageCleanupWorker(IServiceScopeFactory scopes, ILogger<HomeworkImageCleanupWorker> logger)
     : BackgroundService
 {
+    private const int CleanupIntervalSeconds = 30;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(CleanupIntervalSeconds));
         while (!stoppingToken.IsCancellationRequested)
         {
             try
