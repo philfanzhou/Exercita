@@ -7,6 +7,12 @@ namespace Exercita.Consul;
 
 public static class SharedPostgreSqlConnectionStringFactory
 {
+    private const string DefaultPort = "5432";
+    private const string DefaultIdleLifetimeSeconds = "300";
+    private const string DefaultPruningIntervalSeconds = "10";
+    private const int MaxUnpairedMinimumPoolSize = 100;
+    private const int MaxConnectionTimeoutSeconds = 1024;
+
     private static readonly (string Setting, string Keyword, int Minimum)[] PoolSettings =
     [
         ("MaximumSize", "Maximum Pool Size", 1),
@@ -37,7 +43,7 @@ public static class SharedPostgreSqlConnectionStringFactory
                 foreach (string key in fallback.Keys)
                     if (PoolKeyword(key) is { } keyword) builder[keyword] = fallback[key];
                 builder["Host"] = host!;
-                builder["Port"] = string.IsNullOrWhiteSpace(configuration["PostgreSql:Port"]) ? "5432" : configuration["PostgreSql:Port"]!;
+                builder["Port"] = string.IsNullOrWhiteSpace(configuration["PostgreSql:Port"]) ? DefaultPort : configuration["PostgreSql:Port"]!;
                 builder["Database"] = databaseName!;
                 builder["Username"] = username!;
                 if (!string.IsNullOrWhiteSpace(configuration["PostgreSql:Password"])) builder["Password"] = configuration["PostgreSql:Password"]!;
@@ -51,16 +57,16 @@ public static class SharedPostgreSqlConnectionStringFactory
             if (Find(builder, "Maximum Pool Size") is { } maximum && Find(builder, "Minimum Pool Size") is { } minimumSize
                 && Integer(minimumSize, 0) > Integer(maximum, 1)) throw Invalid();
             if (Find(builder, "Minimum Pool Size") is { } minimumOnly && Find(builder, "Maximum Pool Size") is null
-                && Integer(minimumOnly, 0) > 100) throw Invalid();
+                && Integer(minimumOnly, 0) > MaxUnpairedMinimumPoolSize) throw Invalid();
             var poolingEnabled = true;
             if (Find(builder, "Pooling") is { } pooling)
             {
                 if (!bool.TryParse(pooling, out poolingEnabled)) throw Invalid();
                 builder["Pooling"] = poolingEnabled;
             }
-            if (poolingEnabled && Integer(Find(builder, "Connection Idle Lifetime") ?? "300", 0)
-                < Integer(Find(builder, "Connection Pruning Interval") ?? "10", 1)) throw Invalid();
-            if (Find(builder, "Timeout") is { } timeout && Integer(timeout, 0) > 1024) throw Invalid();
+            if (poolingEnabled && Integer(Find(builder, "Connection Idle Lifetime") ?? DefaultIdleLifetimeSeconds, 0)
+                < Integer(Find(builder, "Connection Pruning Interval") ?? DefaultPruningIntervalSeconds, 1)) throw Invalid();
+            if (Find(builder, "Timeout") is { } timeout && Integer(timeout, 0) > MaxConnectionTimeoutSeconds) throw Invalid();
             if (configuration["Database:ApplicationName"] is { } application)
             {
                 if (string.IsNullOrWhiteSpace(application) || application.Any(char.IsControl)) throw Invalid();
