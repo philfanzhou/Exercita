@@ -295,6 +295,38 @@ public class NormalHttpEndpointsTests
     }
 
     [Fact]
+    public async Task UpdateAsync_ForwardsGradingAndConfirmsResetAfterReview()
+    {
+        var homework = new HomeworkModel
+        {
+            TeacherId = Guid.Parse(TeacherId), Status = (int)HomeworkStatus.Pending,
+            GradingType = GradingTypeConstants.Percentage
+        };
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homework.Id)).ReturnsAsync(homework);
+        var request = new UpdateHomeworkHttpRequest
+        {
+            ActorId = homework.TeacherId.Value, GradingType = GradingTypeConstants.Points, MaxScore = 75.5m
+        };
+        var saved = ResponseEnvelope.Read(await InvokeUpdateAsync(homework.Id, request, _domainService));
+        saved.Success.Should().BeTrue();
+        homework.GradingType.Should().Be(GradingTypeConstants.Points);
+        homework.MaxScore.Should().Be(75.5m);
+
+        homework.Status = (int)HomeworkStatus.Reviewed;
+        request.GradingType = GradingTypeConstants.CommentOnly;
+        request.MaxScore = null;
+        var locked = ResponseEnvelope.Read(await InvokeUpdateAsync(homework.Id, request, _domainService));
+        locked.StatusCode.Should().Be(409);
+        locked.ErrorCode.Should().Be("HOMEWORK_REVIEW_RESET_REQUIRED");
+        homework.GradingType.Should().Be(GradingTypeConstants.Points);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(homework.Id)).ReturnsAsync(new HomeworkDetailModel());
+        request.ExpectedVersion = homework.AssignmentVersion;
+        request.ConfirmResetForUpdatedAt = homework.UpdatedAt;
+        ResponseEnvelope.Read(await InvokeUpdateAsync(homework.Id, request, _domainService)).Success.Should().BeTrue();
+        homework.Status.Should().Be((int)HomeworkStatus.Submitted);
+    }
+
+    [Fact]
     public async Task UpdateAsync_HomeworkNotFound_Returns_404_HOMEWORK_NOT_FOUND()
     {
         var id = Guid.NewGuid();

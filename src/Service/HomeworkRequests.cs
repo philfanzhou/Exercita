@@ -23,6 +23,9 @@ public class UpdateHomeworkHttpRequest
 {
     public Guid ActorId { get; set; }
     public int? ExpectedVersion { get; set; }
+    public DateTimeOffset? ConfirmResetForUpdatedAt { get; set; }
+    public string? GradingType { get; set; }
+    public decimal? MaxScore { get; set; }
     public bool ClearDeadline { get; set; }
     public int? PeriodDays { get; set; }
     public DateOnly? StartDate { get; set; }
@@ -44,6 +47,7 @@ public class SubmitHomeworkHttpRequest
 
 public class ReviewHomeworkHttpRequest
 {
+    public int? ExpectedVersion { get; set; }
     public string ReviewerId { get; set; } = string.Empty;
     public string? ReviewComments { get; set; }
     public decimal? GradeValue { get; set; }

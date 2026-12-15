@@ -78,6 +78,115 @@ public class HomeworkAssignmentTests : IDisposable
         teacherList.Items.First().AssignedAt.Should().Be(saved.AssignedAt);
     }
 
+    [Theory]
+    [InlineData("Points", 75.5, "Percentage", null)]
+    [InlineData("Percentage", null, "CommentOnly", null)]
+    [InlineData("CommentOnly", null, "Points", 88.25)]
+    [InlineData("Points", 75.5, "Points", 120.5)]
+    public async Task Normal_ListsAndDetailReflectGradingBeforeAndAfterEdit(
+        string initial, double? maximum, string edited, double? newMaximum)
+    {
+        var homework = NewHomework();
+        homework.GradingType = initial;
+        homework.MaxScore = (decimal?)maximum;
+        await Service.CreateHomeworkAsync(homework, null, null);
+        await AssertSchemeAsync(initial, (decimal?)maximum);
+
+        await Service.UpdateAssignmentAsync(homework.Id, new()
+        {
+            ActorId = _teacher, ExpectedVersion = 0, GradingType = edited, MaxScore = (decimal?)newMaximum
+        });
+        await Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, Title = "Changed" });
+        await AssertSchemeAsync(edited, (decimal?)newMaximum);
+
+        async Task AssertSchemeAsync(string scheme, decimal? score)
+        {
+            _db.ChangeTracker.Clear();
+            var repository = new HomeworkRepository(_db);
+            var teacher = (await repository.GetStudentTasksAsync(_student, 0, 0, null, 1, 20)).Items.Single();
+            var student = (await repository.GetListAsync(_student, 0, 0, 1, 20, HomeworkDateRange.Create(null, null))).Items.Single();
+            var (detail, _) = await Service.GetHomeworkAsync(homework.Id);
+            (teacher.GradingType, teacher.MaxScore).Should().Be((scheme, score));
+            (student.GradingType, student.MaxScore).Should().Be((scheme, score));
+            (detail!.GradingType, detail.MaxScore).Should().Be((scheme, score));
+        }
+    }
+
+    [Fact]
+    public async Task GradingEdit_ValidatesSchemeAndRequiresConfirmationOnlyAfterReview()
+    {
+        var homework = await Create();
+        var periodic = await Create("PeriodicCheckIn");
+        async Task RejectAsync(Guid id, string? scheme, decimal? score, string code)
+        {
+            var edit = () => Service.UpdateAssignmentAsync(id, new()
+            {
+                ActorId = _teacher, GradingType = scheme, MaxScore = score, Title = "Rejected"
+            });
+            await edit.Should().ThrowAsync<HomeworkValidationException>().Where(ex => ex.ErrorCode == code);
+        }
+
+        await RejectAsync(periodic.Id, "Percentage", null, "HOMEWORK_INVALID_GRADING_TYPE");
+        await RejectAsync(homework.Id, "Unknown", null, "HOMEWORK_INVALID_GRADING_TYPE");
+        await RejectAsync(homework.Id, "Points", 1.001m, "HOMEWORK_INVALID_MAX_SCORE");
+        await Service.SubmitHomeworkAsync(homework.Id, _student, null, "Answer");
+        await Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, MaxScore = 120 });
+        await Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, GradingType = "Percentage" });
+        var staleReview = () => Service.ReviewHomeworkAsync(homework.Id, _teacher.ToString(), "Old form", 95, 1);
+        await staleReview.Should().ThrowAsync<HomeworkValidationException>().Where(ex => ex.ErrorCode == "HOMEWORK_CONFLICT");
+        await Service.ReviewHomeworkAsync(homework.Id, _teacher.ToString(), "Good", 95, 2);
+        await RejectAsync(homework.Id, "Points", 100, "HOMEWORK_REVIEW_RESET_REQUIRED");
+        await Service.UpdateAssignmentAsync(homework.Id, new() { ActorId = _teacher, GradingType = "percentage" });
+        var (saved, detail) = await Service.GetHomeworkAsync(homework.Id);
+        saved!.Title.Should().Be("Practice");
+        saved.Status.Should().Be((int)HomeworkStatus.Reviewed);
+        saved.AssignmentVersion.Should().Be(3);
+        detail!.GradeValue.Should().Be(95);
+    }
+
+    [Theory]
+    [InlineData("CommentOnly", null)]
+    [InlineData("Percentage", null)]
+    [InlineData("Points", 120)]
+    public async Task ConfirmedChange_ReopensReviewAndPreservesFeedback(string scheme, int? maximum)
+    {
+        var homework = await Create();
+        var path = $"uploads/homework/{homework.Id:D}/{_student}/page.jpg";
+        await Service.SubmitHomeworkAsync(homework.Id, _student, new() { path }, "Answer");
+        var token = Guid.NewGuid();
+        _db.HomeworkAnnotations.Add(new() { Id = Guid.NewGuid(), HomeworkId = homework.Id, SourceImagePath = path, EditToken = token });
+        await _db.SaveChangesAsync();
+        await Service.ReviewHomeworkAsync(homework.Id, _teacher.ToString(), "Keep this", 95);
+        var (reviewed, original) = await Service.GetHomeworkAsync(homework.Id);
+        original!.Score.Should().Be(95);
+        var update = new HomeworkAssignmentUpdate
+        {
+            ActorId = _teacher, GradingType = scheme, MaxScore = maximum, ExpectedVersion = reviewed!.AssignmentVersion,
+            AssignmentInstructions = "Revised", ConfirmResetForUpdatedAt = reviewed.UpdatedAt!.Value.AddSeconds(-1)
+        };
+        var stale = () => Service.UpdateAssignmentAsync(homework.Id, update);
+        await stale.Should().ThrowAsync<HomeworkValidationException>().Where(ex => ex.ErrorCode == "HOMEWORK_CONFLICT");
+        update.ConfirmResetForUpdatedAt = reviewed.UpdatedAt;
+        await Service.UpdateAssignmentAsync(homework.Id, update);
+        _db.ChangeTracker.Clear();
+        var (saved, detail) = await Service.GetHomeworkAsync(homework.Id);
+        saved!.Status.Should().Be((int)HomeworkStatus.Submitted);
+        saved.GradingType.Should().Be(scheme);
+        saved.MaxScore.Should().Be(maximum);
+        detail!.Score.Should().BeNull();
+        detail.GradeValue.Should().BeNull();
+        detail.ReviewedBy.Should().BeNull();
+        detail.ReviewedAt.Should().BeNull();
+        detail.ReviewComments.Should().Be("Keep this");
+        detail.SubmissionComments.Should().Be("Answer");
+        detail.SubmittedAt.Should().Be(original.SubmittedAt);
+        detail.ImagePaths.Should().Equal(path);
+        detail.AssignmentInstructions.Should().Be("Revised");
+        (await _db.HomeworkAnnotations.SingleAsync()).EditToken.Should().Be(token);
+        await Service.ReviewHomeworkAsync(homework.Id, _teacher.ToString(), detail.ReviewComments, scheme == "CommentOnly" ? null : 90m, saved.AssignmentVersion);
+        (await Service.GetHomeworkAsync(homework.Id)).homework!.Status.Should().Be((int)HomeworkStatus.Reviewed);
+    }
+
     [Fact]
     public async Task SubmitAndReview_DoNotRefreshAssignmentTime_AndDeadlineRemainsEditableAfterSubmission()
     {

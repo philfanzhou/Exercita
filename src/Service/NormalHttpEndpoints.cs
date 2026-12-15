@@ -223,6 +223,9 @@ public static class NormalHttpEndpoints
             {
                 ActorId = request.ActorId,
                 ExpectedVersion = request.ExpectedVersion,
+                ConfirmResetForUpdatedAt = request.ConfirmResetForUpdatedAt,
+                GradingType = request.GradingType,
+                MaxScore = request.MaxScore,
                 Title = request.Title,
                 AssignmentInstructions = assignmentInstructions,
                 Deadline = request.Deadline,
@@ -262,7 +265,8 @@ public static class NormalHttpEndpoints
     {
         "HOMEWORK_NOT_FOUND" => HomeworkHttpResponse.NotFound(ex.ErrorCode, ex.Message),
         "HOMEWORK_NOT_CREATOR" or "HOMEWORK_FORBIDDEN" => HomeworkHttpResponse.Forbidden(ex.ErrorCode, ex.Message),
-        "HOMEWORK_ALREADY_SUBMITTED" or "HOMEWORK_CONFLICT" or "HOMEWORK_WINDOW_LOCKED" => HomeworkHttpResponse.Conflict(ex.ErrorCode, ex.Message),
+        "HOMEWORK_ALREADY_SUBMITTED" or "HOMEWORK_CONFLICT" or "HOMEWORK_WINDOW_LOCKED"
+            or "HOMEWORK_REVIEW_RESET_REQUIRED" => HomeworkHttpResponse.Conflict(ex.ErrorCode, ex.Message),
         _ => HomeworkHttpResponse.BadRequest(ex.ErrorCode, ex.Message),
     };
 
@@ -304,7 +308,8 @@ public static class NormalHttpEndpoints
                 id,
                 request.ReviewerId,
                 request.ReviewComments,
-                request.GradeValue ?? request.Score);
+                request.GradeValue ?? request.Score,
+                request.ExpectedVersion);
 
             if (!success)
                 return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");

@@ -24,7 +24,7 @@ public partial class HomeworkDomainService
     private const int MaxScoreDecimalPlaces = 2;
 
     public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
-        string? reviewComments, decimal? gradeValue)
+        string? reviewComments, decimal? gradeValue, int? expectedVersion = null)
     {
         var homework = await _homework.GetByIdAsync(homeworkId);
         if (homework == null) return false;
@@ -35,6 +35,8 @@ public partial class HomeworkDomainService
         if (homework.Status is not ((int)HomeworkStatus.Submitted) and not ((int)HomeworkStatus.Reviewed))
             throw new HomeworkValidationException("HOMEWORK_INVALID_STATUS", "只有已提交或已批阅作业可以批阅");
 
+        if (expectedVersion.HasValue && expectedVersion != homework.AssignmentVersion)
+            throw new HomeworkValidationException("HOMEWORK_CONFLICT", "Assignment changed. Reload before reviewing.");
         NormalizeGrading(homework);
         ValidateGradeValue(homework, gradeValue);
 
@@ -127,7 +129,7 @@ public partial class HomeworkDomainService
             {
                 throw new HomeworkValidationException(
                     "HOMEWORK_GRADE_VALUE_NOT_ALLOWED",
-                    "仅评语方式不能填写数值结果");
+                    "Unscored homework cannot have a numeric grade");
             }
 
             return;

@@ -83,6 +83,8 @@ public class TeacherTaskSummaryModel
     public DateOnly? StartDate { get; set; }
     public int? PeriodDays { get; set; }
     public int StudentCount { get; set; }
+    public string? GradingType { get; set; }
+    public decimal? MaxScore { get; set; }
     public DateTimeOffset? Deadline { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? AssignedAt { get; set; }

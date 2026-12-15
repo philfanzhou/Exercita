@@ -4,6 +4,9 @@ public class HomeworkAssignmentUpdate
 {
     public Guid ActorId { get; set; }
     public int? ExpectedVersion { get; set; }
+    public DateTimeOffset? ConfirmResetForUpdatedAt { get; set; }
+    public string? GradingType { get; set; }
+    public decimal? MaxScore { get; set; }
     public string? Title { get; set; }
     public string? AssignmentInstructions { get; set; }
     public DateTimeOffset? Deadline { get; set; }

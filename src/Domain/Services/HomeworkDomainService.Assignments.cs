@@ -96,6 +96,34 @@ public partial class HomeworkDomainService
             var start = update.StartDate ?? homework.StartDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
             CheckInWindowEnd(start, periodDays);
         }
+        var resetReview = false;
+        if (update.GradingType != null || update.MaxScore.HasValue)
+        {
+            if (homework.HomeworkType != HomeworkTypeConstants.Normal ||
+                (update.GradingType != null && string.IsNullOrWhiteSpace(update.GradingType)))
+                throw new HomeworkValidationException("HOMEWORK_INVALID_GRADING_TYPE", "Invalid grading scheme");
+
+            var scheme = new HomeworkModel
+            {
+                GradingType = update.GradingType ?? homework.GradingType,
+                MaxScore = update.MaxScore ?? homework.MaxScore
+            };
+            NormalizeGrading(scheme);
+            var previousType = homework.GradingType ?? GradingTypeConstants.Points;
+            var changed = scheme.GradingType != previousType ||
+                (previousType == GradingTypeConstants.Points && scheme.MaxScore != (homework.MaxScore ?? DefaultMaxScore));
+            resetReview = changed && homework.Status == (int)HomeworkStatus.Reviewed;
+            if (resetReview)
+            {
+                if (!update.ConfirmResetForUpdatedAt.HasValue)
+                    throw new HomeworkValidationException("HOMEWORK_REVIEW_RESET_REQUIRED", "Confirm the grading change before clearing the review result.");
+                if (!update.ExpectedVersion.HasValue || update.ConfirmResetForUpdatedAt != (homework.UpdatedAt ?? homework.CreatedAt))
+                    throw new HomeworkValidationException("HOMEWORK_CONFLICT", "The review changed. Reload before editing.");
+                homework.Status = (int)HomeworkStatus.Submitted;
+            }
+            homework.GradingType = scheme.GradingType;
+            homework.MaxScore = scheme.MaxScore;
+        }
         if (update.Title != null) homework.Title = update.Title.Trim();
         if (update.AssignmentInstructions != null) homework.AssignmentInstructions = instructions;
         if (homework.HomeworkType == HomeworkTypeConstants.Normal)
@@ -110,12 +138,20 @@ public partial class HomeworkDomainService
         homework.UpdatedAt = DateTimeOffset.UtcNow;
         homework.AssignedAt = homework.UpdatedAt;
         homework.AssignmentVersion++;
-        if (update.AssignmentInstructions != null)
+        if (update.AssignmentInstructions != null || resetReview)
         {
             var detail = await _details.GetByHomeworkIdAsync(id);
+            if (detail == null && resetReview) throw DetailNotFoundError();
             if (detail != null)
             {
-                detail.AssignmentInstructions = instructions;
+                if (update.AssignmentInstructions != null) detail.AssignmentInstructions = instructions;
+                if (resetReview)
+                {
+                    detail.Score = null;
+                    detail.GradeValue = null;
+                    detail.ReviewedAt = null;
+                    detail.ReviewedBy = null;
+                }
                 await _details.UpdateAsync(detail);
             }
         }
