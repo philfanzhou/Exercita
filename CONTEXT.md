@@ -33,11 +33,11 @@ Teacher 在布置 Homework 时填写、供 Student 在任务详情中查看的�
 _Avoid_: Submission Comments、Review Comments
 
 **Review**:
-Teacher 对 Submission 给出的批阅结果和评语。Normal Homework 的批阅结果遵循布置时确定的 Grading Scheme，可以是正确率、分数或仅评语；已批阅结果可以再次更新。
+A Teacher’s feedback on a Submission follows the current Grading Scheme for Normal Homework. Teachers may revise a completed Review.
 _Avoid_: Mistake Review、Storage Resolution
 
 **Grading Scheme**:
-Teacher 在布置 Normal Homework 时确定、且 Student 在提交前可见的批阅方式，包括 Percentage、Points 和 Comment Only。Points 同时定义该作业的满分。
+The student-visible choice of Percentage, Points with a maximum score, or Comment Only (unscored) for Normal Homework. The Assignment Creator may change it after Submission too. Changing it after Review requires confirmation and returns the work for a new Review while preserving comments and annotations.
 _Avoid_: Periodic Check-In Completion Rate、Review
 
 **Annotation Mark**:

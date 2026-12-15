@@ -151,10 +151,24 @@ by another teacher for editing or deletion.
 Updates include trusted `actorId` and optional `expectedVersion`. The UI always
 sends the version read when opening the editor. Editable fields are title,
 instructions, attachments, Normal deadline (explicit `clearDeadline` internally),
-and check-in start date/duration before the first submission. Student, type,
-creator and grading scheme stay fixed. After submission, teachers can still
-correct title, instructions, attachments and Normal deadline; submissions,
-review results and annotations remain intact. Omitted/null `attachments` preserves
+and check-in start date/duration before the first submission. Student, homework
+type and creator stay fixed. The creator can change Normal grading via
+optional `gradingType` and `maxScore` on the same PUT, including after submission
+or the deadline. Creation limits apply. Switching away from `Points` clears the
+maximum. Check-ins reject grading fields.
+
+Omitted or unchanged grading fields preserve the review. Changing the scheme
+or points maximum on Reviewed work requires explicit confirmation. Send the
+assignment's original `expectedVersion` and echo the exact detail `updatedAt`
+(`createdAt` if absent) as `confirmResetForUpdatedAt` only after confirmation.
+Missing confirmation returns 409 `HOMEWORK_REVIEW_RESET_REQUIRED`. A stale
+confirmation or version returns 409 `HOMEWORK_CONFLICT`. The save atomically
+returns the work to Submitted and clears `gradeValue`, legacy `score`, `reviewedBy`
+and `reviewedAt`. Review comments, submission data, annotations and historical
+process logs remain. Review requests accept `expectedVersion` to reject a grade
+entered against a previous scheme.
+
+Omitted/null `attachments` preserves
 the collection; an explicit empty array removes it. Old clients omitting the
 new fields therefore do not erase attachments.
 

@@ -77,6 +77,60 @@ public sealed class HomeworkAssignmentPostgresTests
     }
 
     [PostgresFact]
+    public async Task NewReviewWinsRace_ConfirmationCannotClearTheNewScore()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var editing = new HomeworkDbContext(options);
+            var homework = await SeedAsync(editing);
+            var teacher = homework.TeacherId!.Value;
+            await Service(editing).SubmitHomeworkAsync(homework.Id, homework.StudentId, null, "Answer");
+            await Service(editing).ReviewHomeworkAsync(homework.Id, teacher.ToString(), "First", 80);
+            editing.ChangeTracker.Clear();
+            var reviewed = await editing.Homeworks.SingleAsync();
+            await using var reviewing = new HomeworkDbContext(options);
+            var gate = new BeforeSave(editing, async () =>
+                (await Service(reviewing).ReviewHomeworkAsync(homework.Id, teacher.ToString(), "Revised", 90)).Should().BeTrue());
+            var edit = () => Service(editing, gate).UpdateAssignmentAsync(homework.Id, new()
+            {
+                ActorId = teacher, GradingType = GradingTypeConstants.CommentOnly,
+                ExpectedVersion = reviewed.AssignmentVersion, ConfirmResetForUpdatedAt = reviewed.UpdatedAt
+            });
+            await edit.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_CONFLICT");
+            await using var verify = new HomeworkDbContext(options);
+            (await verify.Homeworks.SingleAsync()).Status.Should().Be((int)HomeworkStatus.Reviewed);
+            var detail = await verify.HomeworkDetails.SingleAsync();
+            detail.GradeValue.Should().Be(90);
+            detail.ReviewComments.Should().Be("Revised");
+        });
+    }
+
+    [PostgresFact]
+    public async Task FirstSubmissionWinsRace_GradingEditCannotOverwriteSubmission()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var editing = new HomeworkDbContext(options);
+            var homework = await SeedAsync(editing);
+            await using var submitting = new HomeworkDbContext(options);
+            var gate = new BeforeSave(editing, async () =>
+                (await Service(submitting).SubmitHomeworkAsync(homework.Id, homework.StudentId, null, "Answer")).Should().BeTrue());
+            var edit = () => Service(editing, gate).UpdateAssignmentAsync(homework.Id, new()
+            {
+                ActorId = homework.TeacherId!.Value, GradingType = GradingTypeConstants.CommentOnly
+            });
+            await edit.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_CONFLICT");
+
+            await using var verify = new HomeworkDbContext(options);
+            var saved = await verify.Homeworks.SingleAsync();
+            saved.Status.Should().Be((int)HomeworkStatus.Submitted);
+            saved.GradingType.Should().Be(GradingTypeConstants.Points);
+            saved.MaxScore.Should().Be(100);
+            (await verify.HomeworkDetails.SingleAsync()).SubmissionComments.Should().Be("Answer");
+        });
+    }
+
+    [PostgresFact]
     public async Task SubmissionWinsRace_DeleteRollsBackAttachmentRemovalAndCleanupQueue()
     {
         await WithDatabase(async options =>

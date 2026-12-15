@@ -165,6 +165,8 @@ public class HomeworkRepository : IHomeworkRepository
                 Title = h.Title ?? string.Empty,
                 Status = h.Status,
                 StudentCount = 1,
+                GradingType = h.GradingType ?? GradingTypeConstants.Points,
+                MaxScore = h.GradingType is null or GradingTypeConstants.Points ? h.MaxScore ?? 100m : null,
                 Deadline = h.Deadline,
                 CreatedAt = h.CreatedAt,
                 AssignedAt = h.AssignedAt ?? h.CreatedAt,

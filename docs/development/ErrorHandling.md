@@ -24,6 +24,8 @@ HTTP 端点（NormalHttpEndpoints / PeriodicCheckInEndpoints / 所有未来功�
 | `403 Forbidden` | `HOMEWORK_FORBIDDEN` | 学生不能 review / 教师不能 submit 他人 |
 | `404 Not Found` | `HOMEWORK_NOT_FOUND` | 作业不存在 |
 | `404 Not Found` | `HOMEWORK_DETAIL_NOT_FOUND` | 作业无 detail |
+| `409 Conflict` | `HOMEWORK_REVIEW_RESET_REQUIRED` | Changing Reviewed grading requires confirmation of the current review |
+| `409 Conflict` | `HOMEWORK_CONFLICT` | The assignment version or confirmed timestamp is stale, or a concurrent write won |
 | `409 Conflict` | `HOMEWORK_ALREADY_REVIEWED` | 已批阅的作业重复提交 |
 | `500 Internal Server Error` | — | 未处理的异常：没有统一的错误信封，由 ASP.NET Core 返回默认的 500 响应 |
 
