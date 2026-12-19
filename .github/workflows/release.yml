@@ -122,6 +122,10 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           provenance: mode=max
           sbom: true
+          # Shared GitHub Actions cache for release builds. The scope is
+          # repository-specific so it cannot collide with another repo's cache.
+          cache-from: type=gha,scope=exercita-release
+          cache-to: type=gha,mode=max,scope=exercita-release
 
       - name: Attest image provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
