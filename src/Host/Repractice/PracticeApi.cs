@@ -1,0 +1,152 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Exercita.Database;
+using Exercita.Database.Entities;
+using Exercita.Domain.Models;
+using Exercita.Host.Worksheets;
+using Microsoft.EntityFrameworkCore;
+using static Exercita.Domain.Models.Practice;
+using static Exercita.Host.Repractice.PracticeProviders;
+
+namespace Exercita.Host.Repractice;
+
+public sealed record Scope(string StudentId, string ActorId, bool Teacher, int[] Subjects, Input Body)
+{
+    public string Actor => (Teacher ? "teacher:" : "account:") + ActorId;
+    public string Owner => Teacher ? Actor : "learner:" + StudentId;
+}
+
+public sealed class Input
+{
+    public int Subject { get; init; }
+    public Guid Id { get; init; }
+    public Guid ItemId { get; init; }
+    public Guid? ExamId { get; init; }
+    public string? Token { get; init; }
+    public string? Title { get; init; }
+    public string? Comment { get; init; }
+    public int Version { get; init; }
+    public int Page { get; init; }
+    public bool ReturnToList { get; init; } = true;
+    public List<Choice> Items { get; init; } = [];
+    public Guid[] Ids { get; init; } = [];
+    public Guid[] Seen { get; init; } = [];
+    public string[] Groups { get; init; } = ["wrong", "blank", "new"];
+    public string? Order { get; init; }
+    public int Count { get; init; } = 10;
+    public DateTimeOffset? Deadline { get; init; }
+    public byte[]? Photo { get; init; }
+    public bool Replace { get; init; }
+    public Result? Edit { get; init; }
+    public string? Override { get; init; }
+    public string? Proposal { get; init; }
+}
+
+public static class PracticeRoutes
+{
+    public static void AddPractice(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddMemoryCache();
+        builder.Services.AddScoped<PracticeProviders>();
+        builder.Services.AddScoped<PracticeApi>();
+        builder.Services.AddHostedService<PracticeWorker>();
+        builder.Services.AddHttpClient("practice", c => c.Timeout = TimeSpan.FromSeconds(200))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    }
+
+    public static void MapPractice(this WebApplication app)
+    {
+        app.MapPost("/internal/repractice/{op}", async (HttpContext http, string op, PracticeApi api, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var key = app.Configuration["Repractice:PortalKey"];
+            if (key is not { Length: >= 32 } || !CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(Encoding.UTF8.GetBytes("Bearer " + key)),
+                SHA256.HashData(Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString()))))
+                return Results.Unauthorized();
+            try
+            {
+                var scope = await http.Request.ReadFromJsonAsync<Scope>(ct);
+                if (scope?.Body == null || scope.Body.Items == null || scope.Body.Items.Any(i => i == null) ||
+                    scope.Body.Groups == null || scope.Body.Seen == null || scope.Body.Ids == null || !Guid.TryParse(scope.StudentId, out var student) || student == Guid.Empty ||
+                    string.IsNullOrWhiteSpace(scope.ActorId) || scope.Teacher && !Guid.TryParse(scope.ActorId, out _) ||
+                    scope.Subjects is not { Length: > 0 and <= 50 } || scope.Subjects.Any(x => x <= 0)) return Results.StatusCode(403);
+                return await api.ExecuteAsync(op, scope with { StudentId = student.ToString() }, ct);
+            }
+            catch (PracticeConflict e) { return Results.Conflict(new { message = e.Message }); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "内容已变更，请刷新后重试" }); }
+            catch (JsonException) { return Results.BadRequest(); }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                app.Logger.LogWarning("Repractice command failed ({Category})", e.GetType().Name);
+                return Results.Json(new { message = "操作失败，请稍后重试" }, statusCode: 502);
+            }
+        });
+    }
+}
+
+public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders providers, WorksheetRenderer renderer,
+    IServiceProvider services, Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
+{
+    private WorksheetFiles Files => services.GetRequiredService<WorksheetFiles>();
+    private Scope scope = null!;
+    private Input Body => scope.Body;
+    private CancellationToken token;
+    private IQueryable<PracticeDocument> Visible => db.PracticeDocuments.Where(x =>
+        x.StudentId == scope.StudentId && scope.Subjects.Contains(x.Subject));
+    private IQueryable<PracticeDocument> Lists => Visible.Where(x => x.Kind == "list" && x.Owner == scope.Owner);
+    private IQueryable<PracticeDocument> Papers => Visible.Where(x => x.Kind == "paper");
+    private static IResult Ok(object data) => Results.Ok(data);
+    private static IResult Forbidden() => Results.StatusCode(403);
+    private static void CheckVersion(PracticeDocument doc, int version) =>
+        Require(doc.Version == version, "内容已变更，请刷新后重试");
+
+    private async Task<IResult> ExecuteCoreAsync(string op)
+    {
+        if (op == "tasks" || op == "resolve" || op == "history")
+        {
+            var docs = await Papers.AsNoTracking().ToListAsync(token);
+            var rows = docs.Select(d => (doc:d, p:d.Read<Paper>())).OrderByDescending(x => x.p.AssignedAt);
+            if (op == "resolve")
+            {
+                var match = rows.FirstOrDefault(x => x.p.Locators.Contains(Body.Token));
+                return match.p == null ? Results.NotFound() : Ok(new { match.p.Id });
+            }
+            if (op == "history") return Ok(rows.Where(x => x.p.State == Completed && x.p.Items.Any(i => i.Id == Body.ItemId))
+                .OrderByDescending(x => x.p.SubmittedAt).Select(x => new { x.p.Id, x.p.Title, x.p.SubmittedAt,
+                    item = x.p.Items.Single(i => i.Id == Body.ItemId) }));
+            return Ok(rows.Select(x => Summary(x.doc, x.p)));
+        }
+        if (op is "book" or "save" or "add" or "recommend" or "preview" or "publish")
+            return await SelectionAsync(op);
+        return await PaperAsync(op);
+    }
+
+    public async Task<IResult> ExecuteAsync(string op, Scope actor, CancellationToken ct)
+    {
+        scope = actor;
+        token = ct;
+        if (op is "tasks" or "resolve" or "history" or "detail" or "file" or "photo" or "reanalyze" or "preview-page")
+            return await ExecuteCoreAsync(op);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({scope.StudentId},0))", ct);
+        var result = await ExecuteCoreAsync(op);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 400 }) return result;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    private object Summary(PracticeDocument doc, Paper p) => new
+    {
+        p.Id, p.Title, p.Subject, p.State, p.AssignedAt, p.Deadline, p.SubmittedAt, p.ConfirmedAt, p.PageCount,
+        p.Comment, doc.Version, homeworkType = Kind, studentId = p.StudentId,
+        canCancel = p.State == Pending && p.Creator == scope.Actor,
+        todo = p.Open && (!scope.Teacher || p.SubmittedAt != null),
+        late = p.SubmittedAt > p.Deadline, total = p.Items.Count,
+        correct = p.Items.Count(i => i.Result?.Outcome == "correct"),
+        wrong = p.Items.Count(i => i.Result?.Outcome == "wrong"),
+        blank = p.Items.Count(i => i.Result?.Outcome == "blank")
+    };
+}

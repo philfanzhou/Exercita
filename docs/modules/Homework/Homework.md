@@ -281,3 +281,7 @@ existing submission and query behavior. Optional PostgreSQL checks and their
 isolated database requirements are documented in [ListQuery](./ListQuery.md).
 Teacher BFF and form checks are listed in
 [Teacher homework](https://gitee.com/philfanzhou/Ruoyu.Study/blob/4181bb6431561bb4be85d3acb09f75463b44a062/src/teacher_portal/docs/modules/H/Homework.md).
+
+## MistakeRepractice
+
+See the [dedicated command and state contract](Repractice.md). The ordinary list and mutation endpoints exclude this kind. The portals merge its authorized cards by state.

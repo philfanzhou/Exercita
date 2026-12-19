@@ -18,3 +18,7 @@ Exercita 负责作业布置、学生提交、教师评审和周期性打卡。
 | [homework_annotation](./database/tables/homework_annotation.md) | 原图当前批注文档 |
 | [homework_daily_submission](./database/tables/homework_daily_submission.md) | 周期性打卡每日提交 |
 | [development/](./development/README.md) | 部署、错误处理和测试入口 |
+
+## Paper-based mistake re-practice
+
+[Commands, state, configuration and verification](modules/Homework/Repractice.md)

@@ -70,6 +70,7 @@ public static class DatabaseInitializer
         await context.Database.ExecuteSqlRawAsync(HomeworkAttachmentSchema.AttachmentsSql);
         await context.Database.ExecuteSqlRawAsync(HomeworkAttachmentSchema.CleanupSql);
         await context.Database.ExecuteSqlRawAsync(WorksheetSchema.Sql);
+        await context.Database.ExecuteSqlRawAsync(Entities.PracticeDocument.Schema);
         await BackfillNormalGradingAsync(context, logger);
 
         // Step 2: ensure indexes exist — only after columns are guaranteed to exist.

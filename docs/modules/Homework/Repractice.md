@@ -1,0 +1,37 @@
+# Paper-based mistake re-practice
+
+## Trusted callers
+
+Only portal backends call POST /internal/repractice/{op} with the configured bearer key. The envelope contains studentId (UUID), actorId (verified account or teacher), teacher (boolean), subjects (permitted positive IDs) and body (operation-specific JSON). The gateway must verify current management or family access every time. Keep this route on the service network. A QR token locates a page under this scope and never authenticates the caller.
+
+The owner is learner plus student or teacher plus teacher ID, always partitioned by student and subject. All linked family accounts share a learner list. Creator identity is retained separately for cancellation. Authorized viewers share the published work.
+
+| Operation | Body and effect |
+|---|---|
+| book | Empty object. Resolve current source and printable catalog batches. Prune invalid links, return lists, records and printable questions. |
+| add | ids, optionally token set to recommend. Deduplicate, group and reject the entire operation above 100 per subject. |
+| save | subject, version, title, items with id, selected, spaceMm and breakBefore. Can only reorder, configure or remove existing entries. |
+| recommend | subject, groups, count, order and seen. Rank wrong, blank and new in that order. Exclude saved or open questions. |
+| preview / preview-page | subject and version create an expiring rendered PDF. Use id and page to read a JPEG data URL. |
+| publish | Preview id, subject, list version and optional teacher deadline. Return duplicates and a challenge on conflict. Repeat with override equal to that challenge to accept exactly that overlap. The preview id also identifies the published homework on replay. |
+| tasks / resolve | Empty body lists authorized summaries. A page token resolves to one authorized paper ID. |
+| detail / file / photo | id. Return current detail, official PDF bytes or the current JPEG for page. |
+| history | itemId. Current confirmed results in descending submission order. |
+| upload | id, version and base64 JPEG photo. Repeat with page on needsPage. For duplicatePage require page and replace. A replacement after submission resubmits. |
+| submit / grade / confirm | id and version. Save the complete return, explicitly queue grading, or confirm a resolved review. A repeated confirmation returns the current summary. |
+| cancel / comment | id and version plus returnToList (default true) or teacher comment. Only the creator can cancel pending work. |
+| edit / reanalyze / adopt | id, version, itemId plus edit or proposal as applicable. Edit the current result. Reanalysis preserves parts and crops and returns a ten-minute proposal bound to actor and version. Use sticky routing for adoption across multiple instances. |
+
+## Storage and recovery
+
+The initializer creates homework_practice with UUID primary key, student_id, owner, subject, kind, state, integer concurrency version, due and jsonb payload. Partial uniqueness enforces one list per student, owner and subject. Mutation transactions take a PostgreSQL advisory lock per learner. A revision mismatch rejects stale writes. The normal homework table and the paper share an ID. Only the specialized reader handles these rows. Clients merge cards into ordinary homework views.
+
+Pending includes staged work already promoted to durable homework paths. Submitted is an explicit return. Grading locks pages. Failed allows a retry or replacement. Review blocks confirmation on uncertain parts. Completed allows teacher-only correction. Canceled is terminal. Compute counters from the latest current results, excluding canceled, unfinished and blank attempts. A fresh original error can reopen a previously successful question. Repeated original links never multiply the attempt.
+
+Keep PostgreSQL, the private worksheet bucket and Studia homework images in the same recovery window. Preserve repractice/{id:N}.pdf and the current page parts under uploads/homework/{homeworkId}/{studentId}/{part:N}.jpg. Compare digests before grading. The worker reclaims a grading job after a 22-minute lease with a 20-minute processing budget. It retires consumed previews, expires unpublished previews after 24 hours and retries cleanup of replaced parts. Monitor old due rows. Reconcile unreferenced uploads after interrupted cross-store writes before deleting any objects.
+
+## Configuration and tests
+
+Set Repractice:PortalKey (at least 32 characters, shared with the two trusted gateways) and PortalUrl (student portal root). Under the same section set EmendaUrl and EmendaKey for the existing product partition, CatalogUrl and CatalogKey for Quaestura WorksheetCatalog:ReaderKey, StudentUrl and StudentKey for Studia Repractice:WorkerKey, TutorUrl and TutorKey for AI Tutor REPRACTICE_WORKER_KEY. Use separate secrets. Configure Worksheets:Storage with Endpoint, Bucket, AccessKey, SecretKey and optional Region. Limit Worksheets:ImageOrigins to the signed catalog image origins. Install renderer dependencies and Chromium, or build the host image.
+
+Run node src/Host/renderer/repractice.test.cjs. For the PostgreSQL flow test set HOMEWORK_REFERENCE_TEST_CONNECTION to a disposable database admin connection, PRACTICE_TEST_RENDERER to the installed renderer directory and PRACTICE_TEST_S3 to an isolated S3rver endpoint with a practice bucket and its default test credentials. Run dotnet test src/Exercita.sln -c Release. The flow uses a real database, storage, Chromium, QR scanning and worker with controlled partner responses. Do not point it at production.

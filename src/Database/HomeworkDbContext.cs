@@ -12,6 +12,7 @@ public partial class HomeworkDbContext : DbContext
     {
     }
 
+    public DbSet<PracticeDocument> PracticeDocuments => Set<PracticeDocument>();
     public DbSet<WorksheetEntity> Worksheets => Set<WorksheetEntity>();
     public DbSet<HomeworkEntity> Homeworks { get; set; } = null!;
     public DbSet<HomeworkDetailEntity> HomeworkDetails { get; set; } = null!;
@@ -28,7 +29,7 @@ public partial class HomeworkDbContext : DbContext
 
         modelBuilder.Entity<HomeworkEntity>(entity =>
         {
-            entity.HasQueryFilter(e => e.DeletedAt == null);
+            entity.HasQueryFilter(e => e.DeletedAt == null && e.HomeworkType != Exercita.Domain.Models.Practice.Kind);
             entity.HasIndex(e => e.StudentId);
             entity.HasIndex(e => new { e.StudentId, e.Subject, e.Status });
             entity.HasIndex(e => e.Status);

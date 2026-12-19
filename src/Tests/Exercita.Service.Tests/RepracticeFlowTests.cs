@@ -1,0 +1,195 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Exercita.Database;
+using Exercita.Database.Entities;
+using Exercita.Host.Repractice;
+using Exercita.Host.Worksheets;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using static Exercita.Domain.Models.Practice;
+
+namespace Exercita.Service.Tests;
+
+public class RepracticeFlowTests
+{
+    public class FlowFactAttribute : FactAttribute
+    {
+        public FlowFactAttribute()
+        {
+            if (new[] { PostgresFactAttribute.Variable, "PRACTICE_TEST_RENDERER", "PRACTICE_TEST_S3" }
+                .Any(k => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k))))
+                Skip = "Requires disposable PostgreSQL, a local practice bucket and the installed renderer.";
+        }
+    }
+
+    private sealed class Partners(string student, Guid question) : HttpMessageHandler, IHttpClientFactory
+    {
+        private readonly Guid part = Guid.NewGuid();
+        private readonly Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        private byte[]? image;
+        public bool Withdrawn;
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+            if (path.EndsWith("/sources"))
+                return Json(new { items = new[] { first, second }.Select(id => new Source(id, student, 2, 6,
+                    question.ToString(), DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, "addition")) });
+            if (path.EndsWith("/printable"))
+                return Json(new { success = true, data = new[] { new { id = question, question = Withdrawn ? null :
+                    new Question(question, 2, 6, "2+2=?", "plain", [], [], 40, "v1") } } });
+            if (path.EndsWith("/stage-image"))
+            {
+                image = await ((MultipartFormDataContent)request.Content!).Single().ReadAsByteArrayAsync(ct);
+                return Json(new { data = new { stagingPath = $"uploads/staging/{part:N}/upload.jpg" } });
+            }
+            if (path.EndsWith(part.ToString()))
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(image!) };
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            if (path.EndsWith("/promote"))
+            {
+                var id = body.GetProperty("homeworkId").GetGuid();
+                return Json(new { data = new { imagePaths = new[] { $"uploads/homework/{id}/{student}/{part:N}.jpg" } } });
+            }
+            Assert.EndsWith("/assess", path);
+            Assert.Equal(2, body.GetProperty("history").GetArrayLength());
+            Assert.StartsWith("data:image/jpeg", body.GetProperty("pages")[0].GetProperty("paper").GetString());
+            return Json(new { runId = body.GetProperty("runId"), itemId = question, version = body.GetProperty("version"),
+                parts = new[] { new Part("1", "3", "wrong") }, crops = Array.Empty<Crop>(),
+                answer = "4", solution = "2+2=4", cause = "addition", trend = "recurring" });
+        }
+    }
+
+    [FlowFact]
+    public async Task IndependentListsImmutablePaperQrReturnAndSharedReview()
+    {
+        await using var database = await PostgresDatabase.CreateAsync();
+        await using (var init = database.Context())
+        {
+            await init.Database.EnsureCreatedAsync();
+            await init.Database.ExecuteSqlRawAsync(PracticeDocument.Schema);
+        }
+        var student = Guid.NewGuid().ToString();
+        var q = Guid.NewGuid();
+        using var partners = new Partners(student, q);
+        var values = new Dictionary<string,string?> {
+            ["Worksheets:Storage:Endpoint"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_S3"),
+            ["Worksheets:Storage:Bucket"] = "practice", ["Worksheets:Storage:AccessKey"] = "S3RVER",
+            ["Worksheets:Storage:SecretKey"] = "S3RVER",
+            ["Worksheets:RendererPath"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_RENDERER")
+        };
+        foreach (var name in new[] { "Emenda","Student","Portal","Tutor","Catalog" })
+        {
+            values["Repractice:" + name + "Url"] = "https://fixture.invalid";
+            values["Repractice:" + name + "Key"] = new string('k',32);
+        }
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).AddMemoryCache()
+            .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>().AddSingleton<WorksheetFiles>()
+            .AddScoped<PracticeApi>().AddScoped<PracticeProviders>().AddScoped(_ => database.Context()).BuildServiceProvider();
+        Scope actor = new(student, Guid.NewGuid().ToString(), true, [2], new());
+        var other = actor with { ActorId = Guid.NewGuid().ToString() };
+        var learner = actor with { Teacher = false, ActorId = "family" };
+        async Task<JsonElement> Call(Scope who, string op, Input? input = null, int status = 200)
+        {
+            await using var lifetime = services.CreateAsyncScope();
+            var result = await lifetime.ServiceProvider.GetRequiredService<PracticeApi>()
+                .ExecuteAsync(op, who with { Body = input ?? new() }, default);
+            Assert.Equal(status, ((IStatusCodeHttpResult)result).StatusCode);
+            return JsonSerializer.SerializeToElement((result as IValueHttpResult)?.Value, JsonSerializerOptions.Web);
+        }
+        await Call(actor, "add", new() { Ids = [q,q] });
+        Assert.Empty((await Call(other, "book")).GetProperty("lists").EnumerateArray());
+        Assert.Empty((await Call(learner, "book")).GetProperty("lists").EnumerateArray());
+        await Call(other, "add", new() { Ids = [q] });
+        var saved = await Call(actor, "save", new() { Subject = 2, Version = 1, Items = [new(q,true,0)], Title = "Paper" });
+        var version = saved.GetProperty("version").GetInt32();
+        var preview = await Call(actor, "preview", new() { Subject = 2, Version = version });
+        var id = preview.GetProperty("id").GetGuid();
+        var publish = new Input { Id = id, Subject = 2, Version = version };
+        await Call(actor, "publish", publish);
+        await Call(actor, "publish", publish);
+        Assert.Single((await Call(other, "book")).GetProperty("lists")[0].GetProperty("draft").GetProperty("items").EnumerateArray());
+        Assert.Empty((await Call(learner, "recommend", new() { Subject = 2 })).EnumerateArray());
+        // A second creator can explicitly accept the same overlap, then return the
+        // canceled items to their own list without consuming the original assignment.
+        await Call(other, "save", new() { Subject = 2, Version = 1, Items = [new(q,true)], Title = "Repeat" });
+        var second = (await Call(other, "preview", new() { Subject = 2, Version = 2 })).GetProperty("id").GetGuid();
+        var overlap = await Call(other, "publish", new() { Subject = 2, Version = 2, Id = second });
+        Assert.Equal(q, overlap.GetProperty("duplicates")[0].GetGuid());
+        Assert.Single((await Call(learner, "tasks")).EnumerateArray());
+        await Call(other, "publish", new() { Subject = 2, Version = 2, Id = second,
+            Override = overlap.GetProperty("challenge").GetString() });
+        var duplicate = (await Call(other, "tasks")).EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == second);
+        await Call(other, "cancel", new() { Id = second, Version = duplicate.GetProperty("version").GetInt32() });
+        Assert.Single((await Call(other, "book")).GetProperty("lists")[0].GetProperty("draft").GetProperty("items").EnumerateArray());
+        await using (var check = database.Context())
+        {
+            var token = (await check.PracticeDocuments.SingleAsync(d => d.Id == id)).Read<Paper>().Locators[0];
+            Assert.Equal(id, (await Call(learner, "resolve", new() { Token = token })).GetProperty("id").GetGuid());
+            await Call(learner with { StudentId = Guid.NewGuid().ToString() }, "resolve", new() { Token = token }, 404);
+        }
+        partners.Withdrawn = true;
+        var task = (await Call(learner, "detail", new() { Id = id })).GetProperty("summary");
+        Assert.True(task.GetProperty("todo").GetBoolean());
+        var before = task.GetProperty("version").GetInt32();
+        await Call(other, "cancel", new() { Id = id, Version = before }, 403);
+        await Call(learner with { StudentId = Guid.NewGuid().ToString() }, "detail", new() { Id = id }, 404);
+        var files = services.GetRequiredService<WorksheetFiles>();
+        try
+        {
+            var pdf = await files.ReadAsync(PracticeProviders.FileKey(id), default);
+            var page = await services.GetRequiredService<WorksheetRenderer>().RunAsync(new { action = "pages", pdf, pages = new[] { 1 } }, default);
+            var photo = Convert.FromBase64String(JsonSerializer.Deserialize<string[]>(page)![0].Split(',')[1]);
+            var upload = await Call(learner, "upload", new() { Id = id, Version = before, Photo = photo });
+            var submitted = await Call(learner, "submit", new() { Id = id, Version = upload.GetProperty("version").GetInt32() });
+            Assert.True((await Call(other, "detail", new() { Id = id })).GetProperty("summary").GetProperty("todo").GetBoolean());
+            await Call(other, "grade", new() { Id = id, Version = submitted.GetProperty("version").GetInt32() });
+            using var worker = new PracticeWorker(services.GetRequiredService<IServiceScopeFactory>(), config, NullLogger<PracticeWorker>.Instance);
+            await worker.StartAsync(default);
+            for (int i=0; i<120; i++)
+            {
+                task = (await Call(actor, "detail", new() { Id = id })).GetProperty("summary");
+                if (task.GetProperty("state").GetString() != Grading) break;
+                await Task.Delay(250);
+            }
+            await worker.StopAsync(default);
+            Assert.Equal(Review, task.GetProperty("state").GetString());
+            var confirm = new Input { Id = id, Version = task.GetProperty("version").GetInt32() };
+            var result = await Call(other, "confirm", confirm);
+            await Call(learner, "confirm", confirm);
+            Assert.All((await Call(actor, "tasks")).EnumerateArray(), x => Assert.False(x.GetProperty("todo").GetBoolean()));
+            var historical = (await Call(learner, "book")).GetProperty("records")[0];
+            Assert.False(historical.GetProperty("linked").GetBoolean());
+            Assert.Equal(1, historical.GetProperty("stats").GetProperty("attempts").GetInt32());
+            partners.Withdrawn = false;
+            var stats = (await Call(learner, "book")).GetProperty("records")[0].GetProperty("stats");
+            Assert.Equal(2, stats.GetProperty("original").GetInt32());
+            Assert.Equal(1, stats.GetProperty("wrong").GetInt32());
+            var correction = new Input { Id = id, ItemId = q, Version = result.GetProperty("version").GetInt32(),
+                Edit = new Result([new("1","4","correct")], [], "4","addition","","") };
+            await Call(learner, "edit", correction, 403);
+            var edited = await Call(actor, "edit", correction);
+            var current = edited.GetProperty("version").GetInt32();
+            var proposal = (await Call(actor, "reanalyze", new() { Id = id, ItemId = q, Version = current }))
+                .GetProperty("proposal").GetString();
+            var adopt = new Input { Id = id, ItemId = q, Version = current, Proposal = proposal };
+            await Call(other, "adopt", adopt, 409);
+            await Call(actor, "adopt", adopt);
+            var item = (await Call(learner, "history", new() { ItemId = q }))[0].GetProperty("item").GetProperty("result");
+            Assert.Equal("correct", item.GetProperty("outcome").GetString());
+            Assert.Equal("4", item.GetProperty("parts")[0].GetProperty("response").GetString());
+            Assert.Empty((await Call(learner, "recommend", new() { Subject = 2 })).EnumerateArray());
+        }
+        finally
+        {
+            await files.DeleteAsync(PracticeProviders.FileKey(id), default);
+            await files.DeleteAsync(PracticeProviders.FileKey(second), default);
+        }
+    }
+}
