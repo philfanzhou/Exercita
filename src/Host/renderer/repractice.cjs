@@ -6,6 +6,8 @@ const send = value => process.stdout.write(JSON.stringify(value))
 const bytes = data => Buffer.from(data, 'base64')
 
 // Chromium link annotations locate both ends of a question after pagination.
+// The answer-space link spans all its page fragments. Reading in page order
+// leaves the last fragment as the end, including when the space is zero.
 // Remove every marker before returning either file.
 exports.preview = async (pdf, count) => {
   const doc = await PDFDocument.load(pdf)

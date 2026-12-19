@@ -76,7 +76,7 @@ async function question(q, index) {
   if (q.contentFormat !== 'rich' || (!q.content && !options.length))
     for (let i = 0; i < images.length; i++) if (!cache.has(i)) gallery.push(await image(i))
   return (
-    (q.spaceMm == null ? '<section>' : '<section style="break-before:' + (index && q.breakBefore ? 'page' : 'auto') + '">') +
+    (q.spaceMm == null ? '<section>' : '<section class="practice-question" style="break-before:' + (index && q.breakBefore ? 'page' : 'auto') + '">') +
     '<div class="stem"><strong>' +
     (q.spaceMm == null ? index+1 : '<a style="color:inherit;text-decoration:none" href="https://worksheet.invalid/start/' + index + '">' + (index+1) + '</a>') +
     '.</strong> ' +
@@ -87,7 +87,7 @@ async function question(q, index) {
     options.join('') +
     '</ul>' +
     (q.spaceMm == null ? (options.length ? '' : '<div class="work"></div>') :
-      '<div style="height:' + Number(q.spaceMm) + 'mm"></div><a style="display:block;line-height:1px;font-size:1px;color:white" href="https://worksheet.invalid/end/' + index + '">.</a>') +
+      '<a class="answer-space" style="height:' + Number(q.spaceMm) + 'mm" href="https://worksheet.invalid/end/' + index + '"></a>') +
     '</section>'
   )
 }
@@ -105,6 +105,10 @@ async function main() {
     '@page{size:A4;margin:18mm 17mm 19mm}*{box-sizing:border-box}body{margin:0;font:11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#17242a}' +
     'header{border-bottom:1.2pt solid #334d53;padding-bottom:4mm;margin-bottom:4mm}h1{font-size:20pt;margin:0 0 3mm;overflow-wrap:anywhere}small{font-size:10pt;color:#435357}' +
     'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%;max-height:115mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
+    // Keep the divider inside the requested space. The gap between questions
+    // can collapse at a page break without forcing another printed page.
+    '.practice-question{padding-bottom:0;border-bottom:0;margin-bottom:3mm}' +
+    '.answer-space{display:block;border-bottom:.4pt solid #d6dcdd}' +
     '</style><header><h1>' +
     escape(input.title) +
     '</h1><small>姓名 __________________　　日期 ______________　　共 ' +
