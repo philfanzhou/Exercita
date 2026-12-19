@@ -76,8 +76,9 @@ async function question(q, index) {
   if (q.contentFormat !== 'rich' || (!q.content && !options.length))
     for (let i = 0; i < images.length; i++) if (!cache.has(i)) gallery.push(await image(i))
   return (
-    '<section><div class="stem"><strong>' +
-    (index + 1) +
+    (q.spaceMm == null ? '<section>' : '<section style="break-before:' + (index && q.breakBefore ? 'page' : 'auto') + '">') +
+    '<div class="stem"><strong>' +
+    (q.spaceMm == null ? index+1 : '<a style="color:inherit;text-decoration:none" href="https://worksheet.invalid/start/' + index + '">' + (index+1) + '</a>') +
     '.</strong> ' +
     stem +
     '</div>' +
@@ -85,7 +86,8 @@ async function question(q, index) {
     '<ul>' +
     options.join('') +
     '</ul>' +
-    (options.length ? '' : '<div class="work"></div>') +
+    (q.spaceMm == null ? (options.length ? '' : '<div class="work"></div>') :
+      '<div style="height:' + Number(q.spaceMm) + 'mm"></div><a style="display:block;line-height:1px;font-size:1px;color:white" href="https://worksheet.invalid/end/' + index + '">.</a>') +
     '</section>'
   )
 }
@@ -94,9 +96,11 @@ async function main() {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
   const input = JSON.parse(Buffer.concat(chunks))
+  const practice = require('./repractice.cjs')
+  if (input.action) return practice.run(input)
   const questions = []
   for (const [index, q] of input.questions.entries()) questions.push(await question(q, index))
-  const html =
+  let html =
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
     '@page{size:A4;margin:18mm 17mm 19mm}*{box-sizing:border-box}body{margin:0;font:11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#17242a}' +
     'header{border-bottom:1.2pt solid #334d53;padding-bottom:4mm;margin-bottom:4mm}h1{font-size:20pt;margin:0 0 3mm;overflow-wrap:anywhere}small{font-size:10pt;color:#435357}' +
@@ -108,6 +112,10 @@ async function main() {
     ' 题</small></header>' +
     questions.join('') +
     '</html>'
+  if (input.practice) {
+    html = html.replace(/<header>[\s\S]*?<\/header>/,'')
+      .replace('margin:18mm 17mm 19mm','margin:36mm 14mm 16mm')
+  }
   const browser = await chromium.launch({
     executablePath: process.env.WORKSHEET_CHROMIUM || undefined,
     headless: true,
@@ -125,11 +133,13 @@ async function main() {
       preferCSSPageSize: true,
       printBackground: true,
       displayHeaderFooter: true,
-      headerTemplate: '<span></span>',
+      headerTemplate: input.practice ?
+        '<div style="margin-left:14mm;width:150mm;overflow:hidden;max-height:24mm;font:bold 16px sans-serif;overflow-wrap:anywhere">' + escape(input.title) + '</div>' : '<span></span>',
       footerTemplate:
         '<div style="width:100%;text-align:center;font:9px sans-serif;color:#667"> <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
     })
-    process.stdout.write(pdf)
+    if (input.practice) await practice.preview(pdf, questions.length)
+    else process.stdout.write(pdf)
   } finally {
     await browser.close()
   }

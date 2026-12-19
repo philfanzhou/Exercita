@@ -1,1 +1,1 @@
-{"name":"exercita-worksheet-renderer","version":"1.0.0","private":true,"dependencies":{"katex":"0.19.1","playwright-core":"1.65.2"}}
+{"name":"exercita-worksheet-renderer","version":"1.0.0","private":true,"dependencies":{"@napi-rs/canvas":"1.2.1","jsqr":"1.4.0","katex":"0.19.1","pdf-lib":"1.17.1","pdfjs-dist":"6.5.438","playwright-core":"1.65.2","qrcode":"1.5.4"}}

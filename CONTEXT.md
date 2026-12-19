@@ -61,3 +61,7 @@ _Avoid_: Homework Detail、Upload Record
 **Vocabulary Plan Homework**:
 历史上引用 Vocabulary Learning Plan 的作业类型，只为审计保留。背单词已作为独立日常任务持续进行；不再创建该类型，不进入作业查询、数量统计或分页（ADR-0024）。
 _Avoid_: Plan Progress、Check-In Statistics、Daily Submission
+
+## Mistake re-practice
+
+A learner or an authorized teacher assigns a printable **MistakeRepractice** homework to one student. The **saved list** is the composition draft for one owner, learner and subject. A **paper** is the immutable published PDF. A **return** is a page-indexed set of student photos. A **confirmed result** is the current decision for a whole catalog question, effective at the submission time after one authorized confirmation. Read the [operation and storage contract](docs/modules/Homework/Repractice.md).

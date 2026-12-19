@@ -24,7 +24,7 @@ FROM node:26-bookworm-slim AS renderer
 WORKDIR /renderer
 COPY src/Host/renderer/package*.json ./
 RUN npm ci --omit=dev
-COPY src/Host/renderer/render.cjs ./
+COPY src/Host/renderer/*.cjs ./
 
 FROM base AS final
 USER root

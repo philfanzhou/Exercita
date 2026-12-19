@@ -124,3 +124,7 @@ creation-time ordering until upgraded again.
 | `UX_homework_operation_student` | `operation_id, student_id`（partial: `operation_id IS NOT NULL`）| 唯一：同一操作对每名学生只创建一行（幂等并发兜底）|
 
 Teacher attachment storage, durable cleanup, additive upgrade and rollback rules: [homework_attachment](./homework_attachment.md).
+
+## MistakeRepractice
+
+One homework row shares its UUID with a paper in [homework_practice](../../modules/Homework/Repractice.md#storage-and-recovery). Read that aggregate for the seven states and the return. Normal queries exclude this kind. The teacher is null for learner assignments.

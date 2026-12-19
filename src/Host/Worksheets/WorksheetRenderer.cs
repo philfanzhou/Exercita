@@ -25,7 +25,9 @@ public sealed class WorksheetRenderer(IConfiguration configuration)
 
     private readonly SemaphoreSlim slots = new(MaxConcurrentRenders);
 
-    public async Task<byte[]> RenderAsync(WorksheetPreviewRequest request, CancellationToken ct)
+    public Task<byte[]> RenderAsync(WorksheetPreviewRequest request, CancellationToken ct) => RunAsync(request, ct);
+
+    public async Task<byte[]> RunAsync(object request, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(RenderTimeoutSeconds));
