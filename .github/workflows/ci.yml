@@ -107,6 +107,10 @@ jobs:
               logs="$(docker logs exercita-smoke 2>&1)"
               grep -Fq 'Token=<configured>' <<< "$logs"
               grep -Fq 'PostgreSqlPassword=<configured>' <<< "$logs"
+              if grep -Eq 'has a global query filter defined and is the required end|Overriding address\(es\)' <<< "$logs"; then
+                echo "Unexpected EF Core relationship or Kestrel binding warning during startup" >&2
+                exit 1
+              fi
               exit 0
             fi
             sleep 1

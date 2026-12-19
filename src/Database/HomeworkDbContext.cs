@@ -53,6 +53,8 @@ public partial class HomeworkDbContext : DbContext
 
         modelBuilder.Entity<HomeworkDetailEntity>(entity =>
         {
+            // Use the filtered homework set so direct child queries follow the same visibility rules as joins.
+            entity.HasQueryFilter(e => Homeworks.Any(h => h.Id == e.HomeworkId));
             entity.HasIndex(e => e.HomeworkId);
 
             ConfigureImagePaths(entity.Property(e => e.ImagePaths));
@@ -60,6 +62,7 @@ public partial class HomeworkDbContext : DbContext
 
         modelBuilder.Entity<HomeworkProcessLogEntity>(entity =>
         {
+            entity.HasQueryFilter(e => Homeworks.Any(h => h.Id == e.HomeworkId));
             entity.HasIndex(e => new { e.HomeworkId, e.CreatedAt });
             entity.HasIndex(e => e.CreatedAt);
 
@@ -71,6 +74,7 @@ public partial class HomeworkDbContext : DbContext
 
         modelBuilder.Entity<HomeworkDailySubmissionEntity>(entity =>
         {
+            entity.HasQueryFilter(e => Homeworks.Any(h => h.Id == e.HomeworkId));
             entity.HasIndex(e => new { e.HomeworkId, e.StudentId, e.SubDate })
                   .IsUnique();
             entity.HasIndex(e => new { e.HomeworkId, e.StudentId });
@@ -85,6 +89,7 @@ public partial class HomeworkDbContext : DbContext
 
         modelBuilder.Entity<HomeworkAnnotationEntity>(entity =>
         {
+            entity.HasQueryFilter(e => Homeworks.Any(h => h.Id == e.HomeworkId));
             entity.HasIndex(e => new { e.HomeworkId, e.SourceImagePath }).IsUnique();
             entity.HasOne(e => e.Homework).WithMany().HasForeignKey(e => e.HomeworkId).OnDelete(DeleteBehavior.Cascade);
             entity.Property(e => e.EditToken).IsConcurrencyToken();
