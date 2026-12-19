@@ -83,3 +83,7 @@ dotnet test Exercita.sln --configuration Release
 - 不修改被测代码以适配测试；如需可测试性改进，先更新本文档再改代码。
 
 Assignment migration and submit/delete concurrency verification: [attachment storage](../database/tables/homework_attachment.md#verification). `HomeworkAssignmentTests` also checks actual historical submissions, creator restrictions, collection replacement and cleanup retries.
+
+`HomeworkVisibilityTests` checks direct queries and required homework joins against both EF InMemory and PostgreSQL. Details, annotations, daily submissions and process logs follow the parent homework filter. Soft-deleted homework and mistake re-practice stay outside ordinary queries. Explicit unfiltered reads still see the retained rows.
+
+The image smoke test verifies the HTTP response on port 5009 and fails on EF Core required-navigation filter warnings or a Kestrel address override.

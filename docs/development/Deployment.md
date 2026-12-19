@@ -2,6 +2,8 @@
 
 The Host serves HTTP/1 on port 5009. A trusted portal handles authentication, authorization and caller identity. Keep the Host on an internal network.
 
+Kestrel binds port 5009 in code. The image clears the inherited `ASPNETCORE_HTTP_PORTS` setting. Map the desired host port to container port 5009 and leave `ASPNETCORE_HTTP_PORTS` and `ASPNETCORE_URLS` unset when starting the container.
+
 ## Question-bank worksheet storage and rendering
 
 Provision a private SeaweedFS S3 bucket. Set `Worksheets:Storage:Endpoint`, `Bucket`, `AccessKey` and `SecretKey` under the same storage section. The endpoint must be an absolute URL with its scheme, such as `http://172.17.0.1:8333`: the S3 client rejects `host:port` alone, so the first worksheet upload, download or cleanup would fail. The optional `Region` defaults to `us-east-1`. The service account needs read, write and delete access to `homework/worksheets/`. Configure `Worksheets:ImageOrigins` with a comma-separated list of trusted catalog image origins. The browser receives files only through the portal. Back up both PostgreSQL and the bucket. Cleanup removes expired unpublished previews and deleted assignments' objects.

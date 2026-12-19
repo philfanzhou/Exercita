@@ -1,6 +1,8 @@
 ARG ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0
 ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 FROM ${ASPNET_IMAGE} AS base
+# Kestrel listens on 5009 explicitly. Clear the runtime image's default port.
+ENV ASPNETCORE_HTTP_PORTS=""
 WORKDIR /app
 EXPOSE 5009
 
