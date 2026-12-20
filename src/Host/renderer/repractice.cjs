@@ -25,6 +25,31 @@ exports.preview = async (pdf, count) => {
   send({pdf:Buffer.from(await doc.save()).toString('base64'),ranges,count:doc.getPageCount()})
 }
 
+// Shared PDF coordinates for the published code (including quiet zone) and preview guide.
+function qrBox(pageWidth) {
+  const mm = 72 / 25.4
+  const size = 20 * mm
+  return { x: pageWidth - 14 * mm - size, top: 4 * mm, size }
+}
+
+function drawPreviewGuide(ctx, viewport) {
+  const { x, top, size } = qrBox(viewport.width / viewport.scale)
+  ctx.save()
+  ctx.scale(viewport.scale, viewport.scale)
+  ctx.fillStyle = '#f6f7f8'
+  ctx.fillRect(x, top, size, size)
+  ctx.strokeStyle = '#bfc5c9'
+  ctx.lineWidth = 0.6
+  ctx.setLineDash([2, 2])
+  ctx.strokeRect(x, top, size, size)
+  ctx.fillStyle = '#68737c'
+  ctx.textAlign = 'center'
+  ctx.font = '8.3px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'
+  ctx.fillText('二维码', x + size / 2, top + size * 0.46)
+  ctx.fillText('预留区', x + size / 2, top + size * 0.67)
+  ctx.restore()
+}
+
 exports.run = async input => {
   if (input.action === 'scan') {
     const bitmap = await loadImage(bytes(input.photo))
@@ -41,7 +66,8 @@ exports.run = async input => {
     if(doc.getPageCount()!==input.urls.length) throw Error('Page mismatch')
     for (const [i,page] of doc.getPages().entries()) {
       const png=await QRCode.toBuffer(input.urls[i],{width:480,margin:4,errorCorrectionLevel:'M'})
-      page.drawImage(await doc.embedPng(png),{x:page.getWidth()-126,y:page.getHeight()-92,width:82,height:82})
+      const { x, top, size } = qrBox(page.getWidth())
+      page.drawImage(await doc.embedPng(png), { x, y: page.getHeight() - top - size, width: size, height: size })
       page.drawText(input.number,{x:40,y:18,size:9})
     }
     return process.stdout.write(Buffer.from(await doc.save()))
@@ -58,6 +84,7 @@ exports.run = async input => {
       const viewport=page.getViewport({scale:2.3})
       const canvas=createCanvas(Math.ceil(viewport.width),Math.ceil(viewport.height))
       await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise
+      if (input.preview) drawPreviewGuide(canvas.getContext('2d'), viewport)
       pages.push(canvas.toDataURL('image/jpeg',.93))
       page.cleanup()
     }

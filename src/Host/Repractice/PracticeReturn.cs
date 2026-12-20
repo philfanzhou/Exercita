@@ -23,7 +23,7 @@ public sealed partial class PracticeApi
             if (snap.Creator != scope.Actor || input.Page < 1 || input.Page > snap.Count) return Forbidden();
             var pdf = await Files.ReadAsync(PreviewKey(input.Id), token);
             Require(Digest(pdf) == snap.Digest, "预览已失效");
-            return Ok(new { image = (await providers.ImagesAsync(pdf, [input.Page], token))[input.Page] });
+            return Ok(new { image = (await providers.ImagesAsync(pdf, [input.Page], token, preview: true))[input.Page] });
         }
         var doc = await Papers.SingleOrDefaultAsync(x => x.Id == input.Id, token);
         if (doc == null) return Results.NotFound();
