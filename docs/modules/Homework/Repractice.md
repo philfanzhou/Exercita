@@ -10,7 +10,7 @@ The owner is learner plus student or teacher plus teacher ID, always partitioned
 |---|---|
 | book | Empty object. Resolve current source and printable catalog batches. Prune invalid links, return lists, records and printable questions. |
 | add | ids, optionally token set to recommend. Deduplicate, group and reject the entire operation above 100 per subject. |
-| save | subject, version, title, items with id, selected, spaceMm and breakBefore. Can only reorder, configure or remove existing entries. |
+| save | subject, version, title, items with id, selected, spaceMm, breakBefore and optional pictureWidthsMm. Can only reorder, configure or remove existing entries. |
 | recommend | subject, groups, count, order and seen. Rank wrong, blank and new in that order. Exclude saved or open questions. |
 | preview / preview-page | subject and version create an expiring rendered PDF. Use id and page to read a JPEG data URL. |
 | publish | Preview id, subject, list version and optional teacher deadline. Return duplicates and a challenge on conflict. Repeat with override equal to that challenge to accept exactly that overlap. The preview id also identifies the published homework on replay. |
@@ -34,6 +34,8 @@ Keep PostgreSQL, the private worksheet bucket and Studia homework images in the 
 
 Set Repractice:PortalKey (at least 32 characters, shared with the two trusted gateways) and PortalUrl (student portal root). Under the same section set EmendaUrl and EmendaKey for the existing product partition, CatalogUrl and CatalogKey for Quaestura WorksheetCatalog:ReaderKey, StudentUrl and StudentKey for Studia Repractice:WorkerKey, TutorUrl and TutorKey for AI Tutor REPRACTICE_WORKER_KEY. Use separate secrets. Configure Worksheets:Storage with Endpoint, Bucket, AccessKey, SecretKey and optional Region. Limit Worksheets:ImageOrigins to the signed catalog image origins. Install renderer dependencies and Chromium, or build the host image.
 
-The image build runs `node /app/renderer/repractice.test.cjs` with the packaged Chromium. Run `node src/Host/renderer/repractice.test.cjs` locally with the matching browser. The tests check exact page ranges for large answer spaces, manual page breaks, PDF stamping and QR recognition.
+The renderer consumes ordered `pictures` entries from the printable catalog, including a stable key, a signed path and a printWidthMm value per image. The same rule applies to normal worksheets. Keep the original aspect ratio and cap oversized images to the available width and 230 mm height. Older catalogs that only supply picturePaths use 80 mm. Draft `pictureWidthsMm` is an optional map from picture keys to 1–182 mm overrides. Removing a key restores its catalog value. Replaced images have new keys and ignore old overrides. Publication uses the reviewed PDF and leaves catalog values unchanged.
+
+The image build runs `node --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs` with the packaged Chromium. Run `node --test src/Host/renderer/repractice.test.cjs src/Host/renderer/picture-widths.test.cjs` locally with the matching browser. The tests measure printed stem and option pictures after rasterization and check exact page ranges for large answer spaces, manual page breaks, PDF stamping and QR recognition.
 
 For the PostgreSQL flow test set HOMEWORK_REFERENCE_TEST_CONNECTION to a disposable database admin connection, PRACTICE_TEST_RENDERER to the installed renderer directory and PRACTICE_TEST_S3 to an isolated S3rver endpoint with a practice bucket and its default test credentials. Run dotnet test src/Exercita.sln -c Release. The flow uses a real database, storage, Chromium, QR scanning and worker with controlled partner responses. Do not point it at production.

@@ -11,9 +11,16 @@ public static class Practice
     {
         public Guid Key => Guid.TryParse(QuestionId, out var id) ? id : Guid.Empty;
     }
+    public record Picture(string Key, string Path, decimal PrintWidthMm);
     public record Question(Guid Id, int Subject, int Type, string Content, string ContentFormat, string[] Options,
-        string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt);
-    public record Choice(Guid Id, bool Selected, decimal? SpaceMm = null, bool BreakBefore = false);
+        string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt, Picture[]? Pictures = null);
+    public record Choice(Guid Id, bool Selected, decimal? SpaceMm = null, bool BreakBefore = false,
+        Dictionary<string, decimal>? PictureWidthsMm = null)
+    {
+        public Picture[]? ForPrint(Picture[]? pictures) =>
+            pictures?.Select(p => PictureWidthsMm != null && PictureWidthsMm.TryGetValue(p.Key, out var width)
+                ? p with { PrintWidthMm = width } : p).ToArray();
+    }
     public sealed class Draft
     {
         public string Title { get; set; } = "";
@@ -33,6 +40,9 @@ public static class Practice
             Require(items.All(i => i.SpaceMm is not < 0 && Items.Any(x => x.Id == i.Id))
                 && items.DistinctBy(i => i.Id).Count() == items.Count && title.Length <= 100, "无效的组卷设置");
             Require(items.Count(i => i.Selected) <= PaperLimit, "每份试卷最多 20 道题");
+            Require(items.All(i => i.PictureWidthsMm == null || i.PictureWidthsMm.All(pair =>
+                pair.Key.Length == 64 && pair.Key.All(char.IsAsciiHexDigit) && pair.Value is >= 1 and <= 182)),
+                "每张配图的打印宽度应为 1 至 182 毫米");
             Items = items;
             Title = title;
         }

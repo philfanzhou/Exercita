@@ -7,6 +7,26 @@ namespace Exercita.Domain.Tests;
 public class PracticeTests
 {
     [Fact]
+    public void PictureWidthsBelongToOneDraftAndDoNotTransferToReplacementImages()
+    {
+        var key = new string('A', 64);
+        var other = new string('B', 64);
+        Picture[] pictures = [new(key, "a", 80m), new(other, "b", 35m)];
+        var draft = new Draft();
+        draft.Add([Guid.NewGuid()]);
+        var choice = draft.Items.Single() with { PictureWidthsMm = new() { [key] = 61.5m } };
+        draft.Edit([choice], "Physics");
+        var rendered = choice.ForPrint(pictures)!;
+        Assert.Equal(61.5m, rendered[0].PrintWidthMm);
+        Assert.Equal(35m, rendered[1].PrintWidthMm);
+        Assert.Equal(80m, pictures[0].PrintWidthMm);
+        Assert.Equal(90m, choice.ForPrint([new(new string('C', 64), "c", 90m)])![0].PrintWidthMm);
+        Assert.Null(choice.ForPrint(null));
+        foreach (var width in new[] { -1m, 0m, 183m })
+            Assert.Throws<PracticeConflict>(() => draft.Edit([choice with { PictureWidthsMm = new() { [key] = width } }], ""));
+    }
+
+    [Fact]
     public void CapacityAndPublicationRetainUnselectedRows()
     {
         var list = new Draft();

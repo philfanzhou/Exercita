@@ -102,7 +102,7 @@ public sealed partial class PracticeApi
                         added = linked && selected.Contains(x.Key) };
                 }),
                 questions = catalog.Values.Where(q => originals.ContainsKey(q.Id)).Select(q => new
-                    { q.Id, q.Content, q.Subject, q.AnswerSpaceMm, q.Type, q.Options, q.PicturePaths })
+                    { q.Id, q.Content, q.Subject, q.AnswerSpaceMm, q.Type, q.Options, q.PicturePaths, q.Pictures })
             });
         }
         if (op == "recommend")
@@ -129,7 +129,8 @@ public sealed partial class PracticeApi
             {
                 var q = catalog[c.Id];
                 Require(!string.IsNullOrWhiteSpace(q.Content) || q.PicturePaths.Length > 0, "题目内容不完整");
-                return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
+                return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
+                    spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
             }).ToArray();
             var output = await renderer.RunAsync(new { practice = true, draft.Title, questions }, token);
             var rendered = JsonSerializer.Deserialize<Rendered>(output, JsonSerializerOptions.Web)!;
