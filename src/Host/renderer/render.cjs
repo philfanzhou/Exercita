@@ -103,26 +103,26 @@ async function main() {
   if (input.action) return practice.run(input)
   const questions = []
   for (const [index, q] of input.questions.entries()) questions.push(await question(q, index))
-  let html =
+  const margins = input.practice ? '25mm 14mm 12mm' : '18mm 17mm 19mm'
+  const font = input.practice
+    ? '10.5pt/1.65 "SimSun","宋体","Noto Serif CJK SC","Cambria Math","Segoe UI Symbol",serif'
+    : '11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif'
+  const html =
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
-    '@page{size:A4;margin:18mm 17mm 19mm}*{box-sizing:border-box}body{margin:0;font:11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#17242a}' +
+    `@page{size:A4;margin:${margins}}*{box-sizing:border-box}body{margin:0;font:${font};color:#17242a}` +
     'header{border-bottom:1.2pt solid #334d53;padding-bottom:4mm;margin-bottom:4mm}h1{font-size:20pt;margin:0 0 3mm;overflow-wrap:anywhere}small{font-size:10pt;color:#435357}' +
     'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{height:auto;max-width:100%;max-height:230mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
-    // Keep the divider inside the requested space. The gap between questions
-    // can collapse at a page break without forcing another printed page.
-    '.practice-question{padding-bottom:0;border-bottom:0;margin-bottom:3mm}' +
-    '.answer-space{display:block;border-bottom:.4pt solid #d6dcdd}' +
-    '</style><header><h1>' +
-    escape(input.title) +
-    '</h1><small>姓名 __________________　　日期 ______________　　共 ' +
-    questions.length +
-    ' 题</small></header>' +
+    // At a page break the previous margin drops away, leaving 2 mm before the first question.
+    '.practice-question{padding:2mm 0 0;border:0;margin-bottom:5mm}' +
+    // A zero-space question still needs a nonempty link rectangle for its PDF end marker.
+    '.answer-space{display:block;min-height:1px}' +
+    '</style>' +
+    (input.practice ? '' :
+      '<header><h1>' + escape(input.title) +
+      '</h1><small>姓名 __________________　　日期 ______________　　共 ' +
+      questions.length + ' 题</small></header>') +
     questions.join('') +
     '</html>'
-  if (input.practice) {
-    html = html.replace(/<header>[\s\S]*?<\/header>/,'')
-      .replace('margin:18mm 17mm 19mm','margin:36mm 14mm 16mm')
-  }
   const browser = await chromium.launch({
     executablePath: process.env.WORKSHEET_CHROMIUM || undefined,
     headless: true,
@@ -141,7 +141,7 @@ async function main() {
       printBackground: true,
       displayHeaderFooter: true,
       headerTemplate: input.practice ?
-        '<div style="margin-left:14mm;width:150mm;overflow:hidden;max-height:24mm;font:bold 16px sans-serif;overflow-wrap:anywhere">' + escape(input.title) + '</div>' : '<span></span>',
+        '<div style="margin-left:14mm;width:150mm;height:15mm;display:flex;align-items:center;overflow:hidden;font:bold 16px/1.15 sans-serif;word-break:break-all">' + escape(input.title) + '</div>' : '<span></span>',
       footerTemplate:
         '<div style="width:100%;text-align:center;font:9px sans-serif;color:#667"> <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
     })
