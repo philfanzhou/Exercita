@@ -96,12 +96,13 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         return part;
     }
 
-    public async Task<Dictionary<int,string>> ImagesAsync(byte[] pdf, IEnumerable<int> requested, CancellationToken ct)
+    public async Task<Dictionary<int,string>> ImagesAsync(byte[] pdf, IEnumerable<int> requested,
+        CancellationToken ct, bool preview = false)
     {
         var result = new Dictionary<int,string>();
         foreach (var pages in requested.Distinct().Chunk(6))
         {
-            var data = await renderer.RunAsync(new { action = "pages", pdf, pages }, ct);
+            var data = await renderer.RunAsync(new { action = "pages", pdf, pages, preview }, ct);
             var images = JsonSerializer.Deserialize<string[]>(data)!;
             for (int i = 0; i < pages.Length; i++) result.Add(pages[i], images[i]);
         }
