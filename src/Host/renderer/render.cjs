@@ -15,7 +15,8 @@ const origins = new Set(
 )
 let remaining = 24 * 1024 * 1024
 
-async function imageData(source) {
+async function imageData(source, width) {
+  if (!Number.isFinite(width) || width < 1 || width > 182) throw Error('Invalid picture print width')
   const url = new URL(source)
   if (!origins.has(url.origin) || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw Error('Unexpected catalog image origin')
@@ -37,15 +38,17 @@ async function imageData(source) {
   else if (data.toString('ascii', 0, 2) === 'BM') type = 'bmp'
   else if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') type = 'webp'
   if (!type) throw Error('Unsupported question image')
-  return '<img alt="" src="data:image/' + type + ';base64,' + data.toString('base64') + '">'
+  return '<img alt="" style="width:' + width + 'mm" src="data:image/' + type + ';base64,' + data.toString('base64') + '">'
 }
 
 async function question(q, index) {
-  const images = q.picturePaths || [],
-    cache = new Map()
+  // Older catalogs send only picturePaths. Keep one width per image slot, including
+  // images referenced multiple times or from options.
+  const images = q.pictures ?? (q.picturePaths || []).map(path => ({path, printWidthMm: 80}))
+  const cache = new Map()
   async function image(slot) {
     if (!images[slot]) throw Error('Question image missing')
-    if (!cache.has(slot)) cache.set(slot, await imageData(images[slot]))
+    if (!cache.has(slot)) cache.set(slot, await imageData(images[slot].path, images[slot].printWidthMm))
     return cache.get(slot)
   }
   async function rich(value) {
@@ -104,7 +107,7 @@ async function main() {
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
     '@page{size:A4;margin:18mm 17mm 19mm}*{box-sizing:border-box}body{margin:0;font:11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#17242a}' +
     'header{border-bottom:1.2pt solid #334d53;padding-bottom:4mm;margin-bottom:4mm}h1{font-size:20pt;margin:0 0 3mm;overflow-wrap:anywhere}small{font-size:10pt;color:#435357}' +
-    'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%;max-height:115mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
+    'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{height:auto;max-width:100%;max-height:230mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
     // Keep the divider inside the requested space. The gap between questions
     // can collapse at a page break without forcing another printed page.
     '.practice-question{padding-bottom:0;border-bottom:0;margin-bottom:3mm}' +

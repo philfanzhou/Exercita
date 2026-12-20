@@ -90,7 +90,7 @@ jobs:
           tags: exercita:ci
 
       - name: Verify PDF pagination and QR codes in the release image
-        run: docker run --rm --network none --entrypoint node exercita:ci /app/renderer/repractice.test.cjs
+        run: docker run --rm --network none --entrypoint node exercita:ci --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs
 
       - name: Start the built image and check HTTP readiness
         env:
