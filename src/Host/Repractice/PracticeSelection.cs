@@ -143,7 +143,7 @@ public sealed partial class PracticeApi
             preview.Due = DateTimeOffset.UtcNow.AddHours(24);
             preview.Write(new Preview(fingerprint, ordered, rendered.Ranges, rendered.Count, Digest(rendered.Pdf), scope.Actor));
             await Files.PutAsync(PreviewKey(preview.Id), rendered.Pdf, token);
-            return Ok(new { preview.Id, rendered.Count, layoutChanges = edits.Length });
+            return Ok(new { preview.Id, rendered.Count });
         }
 
         var pending = await Visible.SingleOrDefaultAsync(d => d.Kind == "preview" && d.State == "" && d.Id == input.Id &&

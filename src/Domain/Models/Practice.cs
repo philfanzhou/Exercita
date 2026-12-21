@@ -16,6 +16,9 @@ public static class Practice
         string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt, Picture[]? Pictures = null,
         long? LayoutRevision = null);
     public record LayoutEdit(Guid Id, long LayoutRevision, decimal? AnswerSpaceMm, Dictionary<string, decimal> PictureWidthsMm);
+    private static bool ValidWidth(string key, decimal width) =>
+        key.Length == 64 && key.All(char.IsAsciiHexDigit) && width is >= 1 and <= 182;
+
     public record Choice(Guid Id, bool Selected, decimal? SpaceMm = null, bool BreakBefore = false,
         Dictionary<string, decimal>? PictureWidthsMm = null)
     {
@@ -26,11 +29,11 @@ public static class Practice
         public LayoutEdit? LayoutChange(Question question)
         {
             if (!Selected || Id != question.Id || question.LayoutRevision is not long revision) return null;
-            var space = SpaceMm == question.AnswerSpaceMm ? null : SpaceMm;
+            var space = SpaceMm is >= 0 && SpaceMm != question.AnswerSpaceMm ? SpaceMm : null;
             var widths = new Dictionary<string, decimal>();
             foreach (var picture in question.Pictures ?? [])
                 if (PictureWidthsMm != null && PictureWidthsMm.TryGetValue(picture.Key, out var width)
-                    && width != picture.PrintWidthMm)
+                    && width != picture.PrintWidthMm && ValidWidth(picture.Key, width))
                     widths.Add(picture.Key, width);
             return space == null && widths.Count == 0 ? null : new(Id, revision, space, widths);
         }
@@ -55,7 +58,7 @@ public static class Practice
                 && items.DistinctBy(i => i.Id).Count() == items.Count && title.Length <= 100, "无效的组卷设置");
             Require(items.Count(i => i.Selected) <= PaperLimit, "每份试卷最多 20 道题");
             Require(items.All(i => i.PictureWidthsMm == null || i.PictureWidthsMm.All(pair =>
-                pair.Key.Length == 64 && pair.Key.All(char.IsAsciiHexDigit) && pair.Value is >= 1 and <= 182)),
+                ValidWidth(pair.Key, pair.Value))),
                 "每张配图的打印宽度应为 1 至 182 毫米");
             Items = items;
             Title = title;
