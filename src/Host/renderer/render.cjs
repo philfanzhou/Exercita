@@ -44,7 +44,7 @@ async function imageData(source, width) {
 async function question(q, index) {
   // Older catalogs send only picturePaths. Keep one width per image slot, including
   // images referenced multiple times or from options.
-  const images = q.pictures ?? (q.picturePaths || []).map(path => ({path, printWidthMm: 80}))
+  const images = q.pictures ?? (q.picturePaths || []).map(path => ({path, printWidthMm: 60}))
   const cache = new Map()
   async function image(slot) {
     if (!images[slot]) throw Error('Question image missing')
@@ -95,6 +95,51 @@ async function question(q, index) {
   )
 }
 
+// Runs in Chromium after font and image loading. Only move standalone figures,
+// never an image embedded between words or inside an answer choice.
+function arrangeFigures() {
+  for (const section of document.querySelectorAll('.practice-question')) {
+    const stem = section.querySelector('.stem')
+    if (!section.querySelector(':scope > img, .stem > img')) continue
+    // Rich stems can end with image references. Put them before the plain
+    // gallery in their original order and remove the empty separator line.
+    while (stem.lastChild) {
+      if (stem.lastChild.nodeType === Node.TEXT_NODE) {
+        stem.lastChild.data = stem.lastChild.data.trimEnd()
+        if (stem.lastChild.data) break
+        stem.lastChild.remove()
+      } else if (stem.lastChild.nodeName === 'IMG') {
+        stem.after(stem.lastChild)
+      } else break
+    }
+    const figure = stem.nextElementSibling
+    if (figure?.nodeName !== 'IMG' || !stem.querySelector('strong').nextSibling || stem.querySelector('img')) continue
+
+    // Use the printable width rather than the browser viewport. A float lets
+    // longer text flow back to full width below the diagram.
+    stem.style.width = '181mm'
+    const stackedHeight = stem.offsetHeight + figure.offsetHeight
+    stem.classList.add('illustrated')
+    stem.prepend(figure)
+    const textWidth = figure.getBoundingClientRect().left - stem.getBoundingClientRect().left
+      - parseFloat(getComputedStyle(figure).marginLeft)
+    const em = parseFloat(getComputedStyle(stem).fontSize)
+    // Leave room for at least 18 full-width characters per line.
+    if (textWidth < 18 * em || stem.scrollWidth > stem.clientWidth || stem.offsetHeight >= stackedHeight) {
+      stem.after(figure)
+      stem.classList.remove('illustrated')
+    } else if (stem.nextElementSibling?.matches('ul.packed')) {
+      // Let short choices use the space next to a tall diagram only when
+      // the complete grid fits without changing the chosen column count.
+      const list = stem.nextElementSibling
+      stem.append(list)
+      if (list.scrollWidth > list.clientWidth || list.getBoundingClientRect().bottom > figure.getBoundingClientRect().bottom)
+        stem.after(list)
+    }
+    stem.style.removeProperty('width')
+  }
+}
+
 async function main() {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
@@ -105,7 +150,7 @@ async function main() {
   for (const [index, q] of input.questions.entries()) questions.push(await question(q, index))
   const margins = input.practice ? '25mm 14mm 12mm' : '18mm 17mm 19mm'
   const font = input.practice
-    ? '10.5pt/1.65 "SimSun","宋体","Noto Serif CJK SC","Cambria Math","Segoe UI Symbol",serif'
+    ? '10pt/1.65 "SimSun","宋体","Noto Serif CJK SC","Cambria Math","Segoe UI Symbol",serif'
     : '11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif'
   const html =
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
@@ -114,6 +159,10 @@ async function main() {
     'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{height:auto;max-width:100%;max-height:230mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
     // At a page break the previous margin drops away, leaving 2 mm before the first question.
     '.practice-question{padding:2mm 0 0;border:0;margin-bottom:5mm}' +
+    '.practice-question>img{display:block;margin:2mm auto;break-inside:avoid}' +
+    '.stem.illustrated{display:flow-root;text-wrap:pretty}.stem.illustrated>img:first-child{float:right;margin-left:5mm}' +
+    '.practice-question ul.packed{display:grid;gap:1mm 5mm;align-items:center;grid-template-columns:repeat(var(--columns),minmax(max-content,1fr))}' +
+    '.practice-question ul.packed li{margin:0;break-inside:avoid}' +
     // A zero-space question still needs a nonempty link rectangle for its PDF end marker.
     '.answer-space{display:block;min-height:1px}' +
     '</style>' +
@@ -135,6 +184,23 @@ async function main() {
       await document.fonts.ready
       await Promise.all([...document.images].map((image) => image.decode()))
     })
+    await page.evaluate(() => {
+      // Measure at the A4 body width with 1 mm reserved for print rounding.
+      // Max-content tracks include the label, inline math and requested image width.
+      for (const list of document.querySelectorAll('.practice-question ul')) {
+        const count = list.children.length
+        if (count < 2 || list.textContent.includes('\n') || list.querySelector('math[display="block"]')) continue
+        list.style.width = '181mm'
+        list.classList.add('packed')
+        for (const columns of count > 2 ? [Math.min(count, 4), 2] : [2]) {
+          list.style.setProperty('--columns', columns)
+          if (list.scrollWidth <= list.clientWidth) break
+          if (columns === 2) list.classList.remove('packed')
+        }
+        list.style.removeProperty('width')
+      }
+    })
+    if (input.practice) await page.evaluate(arrangeFigures)
     const pdf = await page.pdf({
       format: 'A4',
       preferCSSPageSize: true,

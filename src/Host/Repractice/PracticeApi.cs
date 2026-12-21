@@ -127,6 +127,7 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
     {
         scope = actor;
         token = ct;
+        pendingLayout = null;
         if (op is "tasks" or "resolve" or "history" or "detail" or "file" or "photo" or "reanalyze" or "preview-page")
             return await ExecuteCoreAsync(op);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -135,6 +136,22 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
         if (result is IStatusCodeHttpResult { StatusCode: >= 400 }) return result;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (pendingLayout != null)
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                await providers.SaveLayoutAsync(pendingLayout.Read<LayoutEdit[]>(), timeout.Token);
+                db.Remove(pendingLayout);
+                await db.SaveChangesAsync(timeout.Token);
+            }
+            catch (Exception ex)
+            {
+                services.GetService<ILogger<PracticeApi>>()?.LogWarning(
+                    "Published layout queued for retry ({Category})", ex.GetType().Name);
+            }
+        }
         return result;
     }
 

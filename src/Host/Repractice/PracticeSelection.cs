@@ -11,6 +11,7 @@ public sealed partial class PracticeApi
 {
     private sealed record Preview(string Fingerprint, Guid[] Questions, Region[] Ranges, int Count, string Digest, string Creator);
     private sealed record Rendered(byte[] Pdf, Region[] Ranges, int Count);
+    private PracticeDocument? pendingLayout;
 
     private PracticeDocument New(string kind, int subject)
     {
@@ -121,8 +122,11 @@ public sealed partial class PracticeApi
         var chosen = draft.Items.Where(x => x.Selected).ToArray();
         Require(chosen.Length is > 0 and <= PaperLimit && draft.Title.Length is > 0 and <= 100, "请填写试卷名称并选择 1 至 20 道题");
         var ordered = chosen.Select(x => x.Id).ToArray();
-        var fingerprint = Digest(JsonSerializer.SerializeToUtf8Bytes(new { doc.Id, doc.Version, draft.Title,
-            items = chosen.Select(c => new { c, catalog[c.Id].UpdatedAt }) }));
+        var edits = providers.LayoutEnabled
+            ? chosen.Select(c => c.LayoutChange(catalog[c.Id])).OfType<LayoutEdit>().ToArray()
+            : [];
+        var fingerprint = Digest(JsonSerializer.SerializeToUtf8Bytes(new { doc.Id, doc.Version, draft.Title, edits,
+            items = chosen.Select(c => new { c, catalog[c.Id].UpdatedAt, catalog[c.Id].LayoutRevision }) }));
         if (op == "preview")
         {
             var questions = chosen.Select(c =>
@@ -139,7 +143,7 @@ public sealed partial class PracticeApi
             preview.Due = DateTimeOffset.UtcNow.AddHours(24);
             preview.Write(new Preview(fingerprint, ordered, rendered.Ranges, rendered.Count, Digest(rendered.Pdf), scope.Actor));
             await Files.PutAsync(PreviewKey(preview.Id), rendered.Pdf, token);
-            return Ok(new { preview.Id, rendered.Count });
+            return Ok(new { preview.Id, rendered.Count, layoutChanges = edits.Length });
         }
 
         var pending = await Visible.SingleOrDefaultAsync(d => d.Kind == "preview" && d.State == "" && d.Id == input.Id &&
@@ -175,6 +179,13 @@ public sealed partial class PracticeApi
         pending.Kind = "paper";
         pending.State = Pending;
         pending.Write(paper);
+        if (edits.Length > 0)
+        {
+            // Commit the retry record with the paper. Give the publishing request the first attempt.
+            pendingLayout = New("layout", paper.Subject);
+            pendingLayout.Write(edits);
+            pendingLayout.Due = DateTimeOffset.UtcNow.AddSeconds(30);
+        }
         draft.Consume();
         doc.Write(draft);
         return Ok(new { paper.Id });
