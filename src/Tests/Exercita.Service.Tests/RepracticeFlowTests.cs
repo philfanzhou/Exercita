@@ -32,6 +32,7 @@ public class RepracticeFlowTests
         private readonly Guid first = Guid.NewGuid(), second = Guid.NewGuid();
         private byte[]? image;
         public bool Withdrawn;
+        public List<LayoutEdit> LayoutAttempts { get; } = [];
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -42,7 +43,19 @@ public class RepracticeFlowTests
                     question.ToString(), DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, "addition")) });
             if (path.EndsWith("/printable"))
                 return Json(new { success = true, data = new[] { new { id = question, question = Withdrawn ? null :
-                    new Question(question, 2, 6, "2+2=?", "plain", [], [], 40, "v1") } } });
+                    new Question(question, 2, 6, "2+2=?", "plain", [], [], 40, "v1", LayoutRevision: 123) } } });
+            if (path.EndsWith("/questions/print-layout"))
+            {
+                Assert.False(request.Headers.Contains("X-Worksheet-Reader"));
+                Assert.Equal(new string('w', 32), request.Headers.GetValues("X-Worksheet-Layout").Single());
+                var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var edit = Assert.Single(payload.EnumerateArray());
+                Assert.Equal(new[] { "answerSpaceMm", "id", "layoutRevision", "pictureWidthsMm" },
+                    edit.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+                LayoutAttempts.Add(edit.Deserialize<LayoutEdit>(JsonSerializerOptions.Web)!);
+                if (LayoutAttempts.Count == 1) return new(HttpStatusCode.ServiceUnavailable);
+                return Json(new { success = true, skipped = Array.Empty<Guid>() });
+            }
             if (path.EndsWith("/stage-image"))
             {
                 image = await ((MultipartFormDataContent)request.Content!).Single().ReadAsByteArrayAsync(ct);
@@ -65,6 +78,50 @@ public class RepracticeFlowTests
         }
     }
 
+    [Fact]
+    public async Task WorkerRetriesOnlyThePublishedLayoutFields()
+    {
+        var id = Guid.NewGuid();
+        var key = new string('B', 64);
+        using var partners = new Partners(Guid.NewGuid().ToString(), id);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Repractice:PortalKey"] = new string('p', 32),
+            ["Repractice:CatalogUrl"] = "https://fixture.invalid",
+            ["Repractice:CatalogLayoutKey"] = new string('w', 32)
+        }).Build();
+        var name = Guid.NewGuid().ToString();
+        await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config)
+            .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>()
+            .AddScoped<PracticeProviders>().AddDbContext<HomeworkDbContext>(o => o.UseInMemoryDatabase(name))
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomeworkDbContext>();
+        var doc = new PracticeDocument { Kind = "layout", Due = DateTimeOffset.UtcNow };
+        LayoutEdit[] edits = [new(id, 123, 0, new() { [key] = 34.5m })];
+        doc.Write(edits);
+        db.Add(doc);
+        await db.SaveChangesAsync();
+        var providers = scope.ServiceProvider.GetRequiredService<PracticeProviders>();
+        Assert.True(providers.LayoutEnabled);
+        await Assert.ThrowsAsync<HttpRequestException>(() => providers.SaveLayoutAsync(edits, default));
+        using var worker = new PracticeWorker(services.GetRequiredService<IServiceScopeFactory>(), config, NullLogger<PracticeWorker>.Instance);
+        await worker.StartAsync(default);
+        try
+        {
+            for (var i = 0; i < 100 && await db.PracticeDocuments.AnyAsync(); i++) await Task.Delay(50);
+            Assert.False(await db.PracticeDocuments.AnyAsync());
+        }
+        finally { await worker.StopAsync(default); }
+        Assert.Equal(2, partners.LayoutAttempts.Count);
+        Assert.All(partners.LayoutAttempts, edit =>
+        {
+            Assert.Equal(id, edit.Id);
+            Assert.Equal(123, edit.LayoutRevision);
+            Assert.Equal(0m, edit.AnswerSpaceMm);
+            Assert.Equal(34.5m, edit.PictureWidthsMm[key]);
+        });
+    }
+
     [FlowFact]
     public async Task IndependentListsImmutablePaperQrReturnAndSharedReview()
     {
@@ -78,6 +135,7 @@ public class RepracticeFlowTests
         var q = Guid.NewGuid();
         using var partners = new Partners(student, q);
         var values = new Dictionary<string,string?> {
+            ["Repractice:CatalogLayoutKey"] = new string('w', 32),
             ["Worksheets:Storage:Endpoint"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_S3"),
             ["Worksheets:Storage:Bucket"] = "practice", ["Worksheets:Storage:AccessKey"] = "S3RVER",
             ["Worksheets:Storage:SecretKey"] = "S3RVER",
@@ -111,22 +169,35 @@ public class RepracticeFlowTests
         var version = saved.GetProperty("version").GetInt32();
         var preview = await Call(actor, "preview", new() { Subject = 2, Version = version });
         var id = preview.GetProperty("id").GetGuid();
+        Assert.Equal(1, preview.GetProperty("layoutChanges").GetInt32());
+        Assert.Empty(partners.LayoutAttempts);
         var pagePreview = await Call(actor, "preview-page", new() { Id = id, Page = 1 });
         Assert.StartsWith("data:image/jpeg;base64,", pagePreview.GetProperty("image").GetString());
         var publish = new Input { Id = id, Subject = 2, Version = version };
         await Call(actor, "publish", publish);
         await Call(actor, "publish", publish);
+        var edit = Assert.Single(partners.LayoutAttempts);
+        Assert.Equal(q, edit.Id);
+        Assert.Equal(0m, edit.AnswerSpaceMm);
+        await using (var retry = database.Context())
+        {
+            var queued = await retry.PracticeDocuments.SingleAsync(x => x.Kind == "layout");
+            queued.Due = DateTimeOffset.UtcNow;
+            await retry.SaveChangesAsync();
+        }
         Assert.Single((await Call(other, "book")).GetProperty("lists")[0].GetProperty("draft").GetProperty("items").EnumerateArray());
         Assert.Empty((await Call(learner, "recommend", new() { Subject = 2 })).EnumerateArray());
         // A second creator can explicitly accept the same overlap, then return the
         // canceled items to their own list without consuming the original assignment.
-        await Call(other, "save", new() { Subject = 2, Version = 1, Items = [new(q,true)], Title = "Repeat" });
+        await Call(other, "save", new() { Subject = 2, Version = 1, Items = [new(q,true,10)], Title = "Repeat" });
         var second = (await Call(other, "preview", new() { Subject = 2, Version = 2 })).GetProperty("id").GetGuid();
         var overlap = await Call(other, "publish", new() { Subject = 2, Version = 2, Id = second });
         Assert.Equal(q, overlap.GetProperty("duplicates")[0].GetGuid());
+        Assert.Single(partners.LayoutAttempts);
         Assert.Single((await Call(learner, "tasks")).EnumerateArray());
         await Call(other, "publish", new() { Subject = 2, Version = 2, Id = second,
             Override = overlap.GetProperty("challenge").GetString() });
+        Assert.Equal(10m, partners.LayoutAttempts[1].AnswerSpaceMm);
         var duplicate = (await Call(other, "tasks")).EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == second);
         await Call(other, "cancel", new() { Id = second, Version = duplicate.GetProperty("version").GetInt32() });
         Assert.Single((await Call(other, "book")).GetProperty("lists")[0].GetProperty("draft").GetProperty("items").EnumerateArray());
@@ -161,6 +232,10 @@ public class RepracticeFlowTests
                 await Task.Delay(250);
             }
             await worker.StopAsync(default);
+            Assert.Equal(3, partners.LayoutAttempts.Count);
+            Assert.Equal(0m, partners.LayoutAttempts[2].AnswerSpaceMm);
+            await using (var check = database.Context())
+                Assert.False(await check.PracticeDocuments.AnyAsync(x => x.Kind == "layout"));
             Assert.Equal(Review, task.GetProperty("state").GetString());
             var confirm = new Input { Id = id, Version = task.GetProperty("version").GetInt32() };
             var result = await Call(other, "confirm", confirm);

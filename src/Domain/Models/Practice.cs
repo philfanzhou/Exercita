@@ -13,13 +13,27 @@ public static class Practice
     }
     public record Picture(string Key, string Path, decimal PrintWidthMm);
     public record Question(Guid Id, int Subject, int Type, string Content, string ContentFormat, string[] Options,
-        string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt, Picture[]? Pictures = null);
+        string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt, Picture[]? Pictures = null,
+        long? LayoutRevision = null);
+    public record LayoutEdit(Guid Id, long LayoutRevision, decimal? AnswerSpaceMm, Dictionary<string, decimal> PictureWidthsMm);
     public record Choice(Guid Id, bool Selected, decimal? SpaceMm = null, bool BreakBefore = false,
         Dictionary<string, decimal>? PictureWidthsMm = null)
     {
         public Picture[]? ForPrint(Picture[]? pictures) =>
             pictures?.Select(p => PictureWidthsMm != null && PictureWidthsMm.TryGetValue(p.Key, out var width)
                 ? p with { PrintWidthMm = width } : p).ToArray();
+
+        public LayoutEdit? LayoutChange(Question question)
+        {
+            if (!Selected || Id != question.Id || question.LayoutRevision is not long revision) return null;
+            var space = SpaceMm == question.AnswerSpaceMm ? null : SpaceMm;
+            var widths = new Dictionary<string, decimal>();
+            foreach (var picture in question.Pictures ?? [])
+                if (PictureWidthsMm != null && PictureWidthsMm.TryGetValue(picture.Key, out var width)
+                    && width != picture.PrintWidthMm)
+                    widths.Add(picture.Key, width);
+            return space == null && widths.Count == 0 ? null : new(Id, revision, space, widths);
+        }
     }
     public sealed class Draft
     {

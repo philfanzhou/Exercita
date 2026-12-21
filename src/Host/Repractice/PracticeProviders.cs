@@ -8,16 +8,21 @@ namespace Exercita.Host.Repractice;
 
 public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration config, WorksheetRenderer renderer)
 {
+    public bool LayoutEnabled => config["Repractice:CatalogLayoutKey"] is { Length: >= 32 } key &&
+        !string.IsNullOrWhiteSpace(key) && key != config["Repractice:CatalogKey"];
+
     private string Required(string key) => config["Repractice:" + key] is { Length: > 0 } value
         ? value : throw new InvalidOperationException($"Missing Repractice:{key}");
 
-    private async Task<HttpResponseMessage> CallAsync(string service, string path, object? body, CancellationToken ct)
+    private async Task<HttpResponseMessage> CallAsync(string service, string path, object? body, CancellationToken ct,
+        bool writeLayout = false)
     {
         using var client = clients.CreateClient("practice");
         using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post,
             Required(service + "Url").TrimEnd('/') + path);
         if (body != null) request.Content = body as HttpContent ?? JsonContent.Create(body);
         if (service == "Emenda") request.Headers.Add("X-Emenda-Api-Key", Required("EmendaKey"));
+        else if (service == "Catalog" && writeLayout) request.Headers.Add("X-Worksheet-Layout", Required("CatalogLayoutKey"));
         else if (service == "Catalog") request.Headers.Add("X-Worksheet-Reader", Required("CatalogKey"));
         else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Required(service + "Key"));
         var response = await client.SendAsync(request, ct);
@@ -63,6 +68,15 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
             }
         }
         return result;
+    }
+
+    private sealed record LayoutResponse(bool Success, Guid[] Skipped);
+    public async Task SaveLayoutAsync(LayoutEdit[] edits, CancellationToken ct)
+    {
+        using var response = await CallAsync("Catalog", "/internal/v1/worksheet-catalog/questions/print-layout",
+            edits, ct, writeLayout: true);
+        var result = await response.Content.ReadFromJsonAsync<LayoutResponse>(ct);
+        if (result?.Success != true || result.Skipped == null) throw new InvalidDataException();
     }
 
     public string Link(string token) => Required("PortalUrl").TrimEnd('/') + "/?practice=" + token;

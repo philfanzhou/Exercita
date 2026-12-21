@@ -7,6 +7,27 @@ namespace Exercita.Domain.Tests;
 public class PracticeTests
 {
     [Fact]
+    public void LayoutChangesIncludeOnlySelectedDifferencesForCurrentPictureKeys()
+    {
+        var id = Guid.NewGuid();
+        var a = new string('A', 64);
+        var b = new string('B', 64);
+        var old = new string('C', 64);
+        var question = new Question(id, 2, 1, "stem", "plain", [], [], 5, "v1",
+            [new(a, "one", 80), new(b, "two", 50)], 123);
+        var choice = new Choice(id, true, 5, true, new() { [a] = 80, [old] = 60 });
+        Assert.Null(choice.LayoutChange(question));
+        var edited = choice with { SpaceMm = 0, PictureWidthsMm = new() { [a] = 80, [b] = 61.5m, [old] = 97 } };
+        var change = edited.LayoutChange(question)!;
+        Assert.Equal(0m, change.AnswerSpaceMm);
+        Assert.Equal(123, change.LayoutRevision);
+        Assert.Equal(new KeyValuePair<string, decimal>(b, 61.5m), Assert.Single(change.PictureWidthsMm));
+        Assert.Null((edited with { Selected = false }).LayoutChange(question));
+        Assert.Null(edited.LayoutChange(question with { LayoutRevision = null }));
+        Assert.Null((edited with { SpaceMm = null }).LayoutChange(question)!.AnswerSpaceMm);
+    }
+
+    [Fact]
     public void PictureWidthsBelongToOneDraftAndDoNotTransferToReplacementImages()
     {
         var key = new string('A', 64);

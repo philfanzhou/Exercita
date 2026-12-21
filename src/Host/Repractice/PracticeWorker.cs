@@ -57,6 +57,12 @@ public sealed class PracticeWorker(IServiceScopeFactory factory, IConfiguration 
     private static async Task ProcessAsync(IServiceProvider services, HomeworkDbContext db, PracticeDocument doc, CancellationToken ct)
     {
         var provider = services.GetRequiredService<PracticeProviders>();
+        if (doc.Kind == "layout")
+        {
+            await provider.SaveLayoutAsync(doc.Read<LayoutEdit[]>(), ct);
+            db.Remove(doc);
+            return;
+        }
         if (doc.Kind == "cleanup")
         {
             await provider.RemoveAsync(JsonSerializer.Deserialize<JsonElement>(doc.Payload), ct);

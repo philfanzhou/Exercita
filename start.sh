@@ -9,6 +9,7 @@ docker run -d \
   --log-opt max-file="${CONTAINER_LOG_MAX_FILE:-3}" \
   -p "${BIND_ADDRESS:-127.0.0.1}:${PORT:-5009}:5009" \
   -e TZ="${TZ:-Asia/Shanghai}" \
+  -e Repractice__CatalogLayoutKey \
   -e CONSUL_HTTP_ADDR -e CONSUL_TOKEN -e CONSUL_KV_PREFIX \
   -e Worksheets__Storage__Endpoint -e Worksheets__Storage__Bucket -e Worksheets__Storage__Region \
   -e Worksheets__Storage__AccessKey -e Worksheets__Storage__SecretKey -e Worksheets__ImageOrigins \

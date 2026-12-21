@@ -13,16 +13,16 @@ function run(input, raw = false) {
 }
 
 test('answer spaces preserve the page map at the two-page boundary and at zero', () => {
-  // Twenty lines and spacing take just under 130 mm. Another 390 mm
-  // fits on two 260 mm pages, but 395 mm needs a third.
+  // Twenty lines and padding take about 120 mm. Another 395 mm
+  // fits on two 260 mm pages, but 405 mm needs a third.
   const stem = Array(20).fill('Line').join('\n')
   const boundary = run({
     practice: true,
     title: 'Answer space',
     questions: [
-      { content: stem, spaceMm: 390 },
+      { content: stem, spaceMm: 395 },
       { content: 'No extra space', spaceMm: 0, breakBefore: true },
-      { content: stem, spaceMm: 395, breakBefore: true },
+      { content: stem, spaceMm: 405, breakBefore: true },
     ],
   })
   assert.equal(boundary.count, 6)
@@ -35,6 +35,38 @@ test('answer spaces preserve the page map at the two-page boundary and at zero',
 
 const mm = 72 / 25.4
 const title = '物理重练'.repeat(25)
+
+test('re-practice packs options in reading order at their printed widths', async () => {
+  const options = n => ['甲', '乙', '丙', '丁'].map(label => label + '选'.repeat(n))
+  const rows = [
+    ['$x^2$', '电流', '电压', '电阻'],
+    options(15),
+    options(30),
+    ['甲\n补充说明', '乙', '丙', '丁'],
+  ]
+  const preview = run({ practice: true, title: 'Choices',
+    questions: rows.map((choices, i) => ({ content: 'Question ' + i, options: choices, spaceMm: 5 })) })
+  assert.equal(preview.count, 1)
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const task = getDocument({ data: new Uint8Array(Buffer.from(preview.pdf, 'base64')), verbosity: 0 })
+  try {
+    const doc = await task.promise
+    const page = await doc.getPage(1)
+    const items = (await page.getTextContent()).items
+    const labels = items.filter(i => /^[A-D]\.$/.test(i.str))
+    assert.equal(labels.length, 16)
+    const lines = new Map()
+    for (const label of labels) {
+      const y = Math.round(label.transform[5])
+      if (!lines.has(y)) lines.set(y, [])
+      lines.get(y).push(label)
+    }
+    const order = [...lines.values()].map(line =>
+      line.sort((a,b) => a.transform[4] - b.transform[4]).map(i => i.str[0]).join(''))
+    assert.deepEqual(order, ['ABCD', 'AB', 'CD', 'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'])
+    for (const item of items) assert.ok(item.transform[4] + item.width < page.view[2] - 13 * mm)
+  } finally { await task.destroy() }
+})
 
 async function verifyPrintLayout(data) {
   const pdf = await PDFDocument.load(data)
@@ -62,7 +94,7 @@ async function verifyPrintLayout(data) {
       assert.equal(items.filter(i => baseline(i) < 24).map(i => i.str).join(''), title)
       for (const word of ['电压', '电流表']) {
         const item = items.find(i => i.str.includes(word))
-        assert.ok(item && Math.abs(item.height - 10.5) < 0.05, word)
+        assert.ok(item && Math.abs(item.height - 10) < 0.05, word)
       }
       const first = items.find(i => i.str.includes('电压'))
       const top = baseline(first) - first.height / mm
