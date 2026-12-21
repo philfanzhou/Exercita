@@ -28,6 +28,22 @@ public class PracticeTests
     }
 
     [Fact]
+    public void InvalidStoredSettingsCannotBecomeCatalogDefaults()
+    {
+        var a = new string('A', 64);
+        var b = new string('B', 64);
+        var question = new Question(Guid.NewGuid(), 2, 1, "stem", "plain", [], [], 5, "v1",
+            [new(a, "one", 80), new(b, "two", 50)], 123);
+        var choice = new Choice(question.Id, true, -1, PictureWidthsMm: new() { [a] = 0, [b] = 183 });
+        Assert.Null(choice.LayoutChange(question));
+        var mixed = choice with { PictureWidthsMm = new() { [a] = 60, [b] = 183 } };
+        Assert.Null(mixed.LayoutChange(question with { Id = Guid.NewGuid() }));
+        var edit = Assert.IsType<LayoutEdit>(mixed.LayoutChange(question));
+        Assert.Null(edit.AnswerSpaceMm);
+        Assert.Equal(new KeyValuePair<string, decimal>(a, 60), Assert.Single(edit.PictureWidthsMm));
+    }
+
+    [Fact]
     public void PictureWidthsBelongToOneDraftAndDoNotTransferToReplacementImages()
     {
         var key = new string('A', 64);

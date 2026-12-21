@@ -169,7 +169,7 @@ public class RepracticeFlowTests
         var version = saved.GetProperty("version").GetInt32();
         var preview = await Call(actor, "preview", new() { Subject = 2, Version = version });
         var id = preview.GetProperty("id").GetGuid();
-        Assert.Equal(1, preview.GetProperty("layoutChanges").GetInt32());
+        Assert.Equal(new[] { "count", "id" }, preview.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Empty(partners.LayoutAttempts);
         var pagePreview = await Call(actor, "preview-page", new() { Id = id, Page = 1 });
         Assert.StartsWith("data:image/jpeg;base64,", pagePreview.GetProperty("image").GetString());
