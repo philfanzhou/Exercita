@@ -42,6 +42,14 @@ The additive assignment timestamp and index are documented in
 submission lifecycle stay unchanged. User Portal still rebuilds verified student
 parameters and forwards encoded dates; client selection grants no access.
 
+## Teacher task cards
+
+`GET /api/admin/homework/teacher/tasks` scopes tasks to the requested student and optional subject and type. The Portal verifies the teacher, student and assigned subject. Normal tasks count by status before applying the status filter. Periodic check-ins group by batch ID or legacy configuration before paging. The list sorts by latest assignment time descending, then representative ID ascending. Only the current page needs submission image paths.
+
+- Submitted and reviewed Normal tasks with a detail row include `submissionSummary` with `imageCount` (distinct paths), `submissionComments`, `submittedAt`, `gradeValue` (including legacy score fallback), `reviewComments` and `reviewedAt`. The list omits the full image array and annotation documents.
+- A single matching periodic task with a UUID student ID includes `submittedDays`, the count of distinct submitted dates for that student. Zero is valid. For ambiguous historical groups, use the existing student progress endpoint.
+- Both fields are additive and nullable. Consumers can fall back to individual reads when a field is unavailable. Detail and write authorization remain unchanged.
+
 ## 验证与部署
 
 在 `src` 运行 `dotnet build Exercita.sln --configuration Release` 和 `dotnet test Exercita.sln --configuration Release`。`HomeworkListRangeTests` 覆盖默认范围、DST offset、无效范围、半开边界、跨学科/类型、状态计数及稳定分页。

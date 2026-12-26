@@ -247,7 +247,9 @@ public class HomeworkRepositoryBatchTests : IDisposable
         {
             Id = Guid.NewGuid(),
             HomeworkId = normal.Id,
-            ImagePaths = new List<string> { "normal/first.jpg", "normal/second.jpg" },
+            ImagePaths = new List<string> { "normal/first.jpg", "normal/second.jpg", "normal/first.jpg" },
+            SubmissionComments = "Question 6",
+            Score = 88,
         });
         _dbContext.HomeworkDailySubmissions.AddRange(
             new HomeworkDailySubmissionEntity
@@ -282,6 +284,11 @@ public class HomeworkRepositoryBatchTests : IDisposable
             .ThumbnailImagePath.Should().Be("normal/first.jpg");
         items.Single(item => item.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
             .ThumbnailImagePath.Should().Be("periodic/first-day.jpg");
+        var summary = items.Single(item => item.Id == normal.Id).SubmissionSummary!;
+        summary.ImageCount.Should().Be(2);
+        summary.SubmissionComments.Should().Be("Question 6");
+        summary.GradeValue.Should().Be(88);
+        items.Single(item => item.Id == periodic.Id).SubmittedDays.Should().Be(2);
     }
 
     // ===== VocabularyPlan =====
