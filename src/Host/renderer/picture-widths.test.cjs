@@ -163,3 +163,56 @@ test('reject invalid diagrams without rendering active or external content', asy
     assert.equal(status, 1)
   }
 })
+
+test('pair adjacent figures at full width and reserve space below the taller image', async t => {
+  const server = createServer((req, res) => {
+    const [color, height] = req.url.slice(1).split('/')
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 ' + height + '">' +
+      '<rect width="60" height="' + height + '" fill="#' + color + '"/></svg>')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const picture = (color, height, printWidthMm = 60) => ({ path: origin + '/' + color + '/' + height, printWidthMm })
+  const pair = {
+    content: 'Pair\n[[image:1]]\n[[image:2]]', contentFormat: 'rich',
+    pictures: [picture('ff0000', 110), picture('0000ff', 96)],
+  }
+  const practice = JSON.parse(await render({ practice: true, title: 'Practice', questions: [
+    { ...pair, spaceMm: 80 },
+    { content: 'Next', spaceMm: 0 },
+    { content: 'Wide', pictures: [picture('ff0000', 40, 95), picture('0000ff', 40, 95)], spaceMm: 0, breakBefore: true },
+  ] }, origin))
+  assert.deepEqual(practice.ranges, [{ start: 1, end: 1 }, { start: 1, end: 1 }, { start: 2, end: 2 }])
+  const worksheet = await render({ title: 'Worksheet', questions: [{
+    ...pair, content: pair.content + '\n[[image:3]]',
+    pictures: [...pair.pictures, picture('008800', 180)],
+  }] }, origin)
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  for (const [pdf, isPractice] of [[practice.pdf, true], [worksheet.toString('base64'), false]]) {
+    const task = getDocument({ data: new Uint8Array(Buffer.from(pdf, 'base64')), verbosity: 0 })
+    try {
+      const doc = await task.promise
+      assert.equal(doc.numPages, 2)
+      const first = await doc.getPage(1)
+      const text = (await first.getTextContent()).items
+      assert.ok(text.some(i => i.str.includes('Pair')), 'First page contains the question')
+      const pages = isPractice ? [1, 2] : [1]
+      const urls = JSON.parse(await render({ action: 'pages', pdf, pages }, origin))
+      const image = await loadImage(Buffer.from(urls[0].split(',')[1], 'base64'))
+      const left = measure(image, 0), right = measure(image, 2)
+      assert.ok(Math.abs(left[0] - 60) < .6 && Math.abs(right[0] - 60) < .6)
+      assert.ok(Math.abs(right[2] - left[2] - 66) < .6, 'Source order and 6 mm gap')
+      assert.ok(Math.abs(left[3] + left[1] / 2 - right[3] - right[1] / 2) < .6)
+      if (isPractice) {
+        const next = text.find(i => i.str.includes('Next'))
+        const baseline = (first.view[3] - next.transform[5]) * 25.4 / 72
+        assert.ok(baseline - (left[3] + left[1]) >= 80, 'Full answer space follows the row')
+        const wide = await loadImage(Buffer.from(urls[1].split(',')[1], 'base64'))
+        const top = measure(wide, 0), bottom = measure(wide, 2)
+        assert.ok(Math.abs(bottom[0] - 95) < .6 && bottom[3] > top[3] + top[1])
+      }
+    } finally { await task.destroy() }
+  }
+})
