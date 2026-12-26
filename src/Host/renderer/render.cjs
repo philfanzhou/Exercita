@@ -129,13 +129,15 @@ function arrangeFigures(practice) {
   }
 
   function pairFigures(section) {
+    // Allow one Chromium layout unit for rounding at the inclusive 80% boundary.
+    const heightTolerance = 1 / 64
     const images = Array.from(section.querySelectorAll(':scope > img'))
     for (let i = 0; i + 1 < images.length; i++) {
       const left = images[i], right = images[i + 1]
       const a = left.getBoundingClientRect(), b = right.getBoundingClientRect()
       // Allow a 6 mm gutter and 1 mm of print rounding. Never shrink to fit.
       if (a.width + b.width + 7 * mm > width * mm ||
-          Math.min(a.height, b.height) < .85 * Math.max(a.height, b.height)) continue
+          Math.min(a.height, b.height) + heightTolerance < 0.8 * Math.max(a.height, b.height)) continue
       const row = document.createElement('div')
       row.className = 'figure-row'
       left.before(row)
