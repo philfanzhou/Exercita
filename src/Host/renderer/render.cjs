@@ -98,29 +98,57 @@ async function question(q, index) {
   )
 }
 
-// Runs in Chromium after font and image loading. Only move standalone figures,
-// never an image embedded between words or inside an answer choice.
-function arrangeFigures() {
-  for (const section of document.querySelectorAll('.practice-question')) {
-    const stem = section.querySelector('.stem')
-    if (!section.querySelector(':scope > img, .stem > img')) continue
-    // Rich stems can end with image references. Put them before the plain
-    // gallery in their original order and remove the empty separator line.
-    while (stem.lastChild) {
-      if (stem.lastChild.nodeType === Node.TEXT_NODE) {
-        stem.lastChild.data = stem.lastChild.data.trimEnd()
-        if (stem.lastChild.data) break
-        stem.lastChild.remove()
-      } else if (stem.lastChild.nodeName === 'IMG') {
-        stem.after(stem.lastChild)
-      } else break
-    }
-    const figure = stem.nextElementSibling
-    if (figure?.nodeName !== 'IMG' || !stem.querySelector('strong').nextSibling || stem.querySelector('img')) continue
+// Run after images and fonts have settled. Measure at the A4 body width, not
+// the headless browser's viewport. Both layouts have 260 mm of usable height.
+function arrangeFigures(practice) {
+  const mm = 96 / 25.4
+  const width = practice ? 182 : 176
+  document.body.style.width = width + 'mm'
 
-    // Use the printable width rather than the browser viewport. A float lets
-    // longer text flow back to full width below the diagram.
-    stem.style.width = '181mm'
+  function collectFigures(stem) {
+    // Only detach a trailing block on its own line. Inline images, option
+    // references and mathematical content stay at their author-defined positions.
+    const trailing = []
+    let node = stem.lastChild
+    while (node?.nodeType === Node.TEXT_NODE && !node.data.trim()) node = node.previousSibling
+    while (node?.nodeName === 'IMG') {
+      const before = node.previousSibling
+      if (before?.nodeType !== Node.TEXT_NODE) break
+      const first = before.previousSibling === stem.firstChild && !before.data.trim()
+      if (!first && !/\n\s*$/.test(before.data)) break
+      trailing.unshift(node)
+      node = before
+      if (node.data.trim() || node.previousSibling?.nodeName !== 'IMG') break
+      node = node.previousSibling
+    }
+    if (!trailing.length) return
+    const separator = trailing[0].previousSibling
+    separator.data = separator.data.trimEnd()
+    while (separator.nextSibling) separator.nextSibling.remove()
+    stem.after(...trailing)
+  }
+
+  function pairFigures(section) {
+    const images = Array.from(section.querySelectorAll(':scope > img'))
+    for (let i = 0; i + 1 < images.length; i++) {
+      const left = images[i], right = images[i + 1]
+      const a = left.getBoundingClientRect(), b = right.getBoundingClientRect()
+      // Allow a 6 mm gutter and 1 mm of print rounding. Never shrink to fit.
+      if (a.width + b.width + 7 * mm > width * mm ||
+          Math.min(a.height, b.height) < .85 * Math.max(a.height, b.height)) continue
+      const row = document.createElement('div')
+      row.className = 'figure-row'
+      left.before(row)
+      row.append(left, right)
+      i++
+    }
+  }
+
+  function wrapFirst(stem) {
+    const figure = stem.nextElementSibling
+    if (figure?.nodeName !== 'IMG' || !stem.querySelector('strong').nextSibling || stem.querySelector('img')) return
+
+    // A float lets longer text flow back to full width below the diagram.
     const stackedHeight = stem.offsetHeight + figure.offsetHeight
     stem.classList.add('illustrated')
     stem.prepend(figure)
@@ -139,8 +167,16 @@ function arrangeFigures() {
       if (list.scrollWidth > list.clientWidth || list.getBoundingClientRect().bottom > figure.getBoundingClientRect().bottom)
         stem.after(list)
     }
-    stem.style.removeProperty('width')
   }
+
+  for (const section of document.querySelectorAll('section')) {
+    const stem = section.querySelector('.stem')
+    if (stem.querySelector(':scope > img')) collectFigures(stem)
+    pairFigures(section)
+    if (practice) wrapFirst(stem)
+    if (section.getBoundingClientRect().height > 260 * mm) section.style.breakInside = 'auto'
+  }
+  document.body.style.removeProperty('width')
 }
 
 async function main() {
@@ -162,12 +198,13 @@ async function main() {
     'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{height:auto;max-width:100%;max-height:230mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
     // At a page break the previous margin drops away, leaving 2 mm before the first question.
     '.practice-question{padding:2mm 0 0;border:0;margin-bottom:5mm}' +
-    '.practice-question>img{display:block;margin:2mm auto;break-inside:avoid}' +
+    'section>img{display:block;margin:2mm 0;break-inside:avoid}.practice-question>img{margin-inline:auto}' +
+    '.figure-row{display:flex;align-items:center;justify-content:center;gap:6mm;margin:2mm 0;break-inside:avoid}.figure-row>img{flex:none}' +
     '.stem.illustrated{display:flow-root;text-wrap:pretty}.stem.illustrated>img:first-child{float:right;margin-left:5mm}' +
     '.practice-question ul.packed{display:grid;gap:1mm 5mm;align-items:center;grid-template-columns:repeat(var(--columns),minmax(max-content,1fr))}' +
     '.practice-question ul.packed li{margin:0;break-inside:avoid}' +
     // A zero-space question still needs a nonempty link rectangle for its PDF end marker.
-    '.answer-space{display:block;min-height:1px}' +
+    '.answer-space{display:block;clear:both;min-height:1px}' +
     '</style>' +
     (input.practice ? '' :
       '<header><h1>' + escape(input.title) +
@@ -204,7 +241,7 @@ async function main() {
         list.style.removeProperty('width')
       }
     })
-    if (input.practice) await page.evaluate(arrangeFigures)
+    await page.evaluate(arrangeFigures, !!input.practice)
     const pdf = await page.pdf({
       format: 'A4',
       preferCSSPageSize: true,
