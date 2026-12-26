@@ -164,7 +164,7 @@ test('reject invalid diagrams without rendering active or external content', asy
   }
 })
 
-test('pair adjacent figures at full width and reserve space below the taller image', async t => {
+test('pair figures at 80% height, stack lower ratios and preserve answer space', async t => {
   const server = createServer((req, res) => {
     const [color, height] = req.url.slice(1).split('/')
     res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 ' + height + '">' +
@@ -177,14 +177,17 @@ test('pair adjacent figures at full width and reserve space below the taller ima
   const picture = (color, height, printWidthMm = 60) => ({ path: origin + '/' + color + '/' + height, printWidthMm })
   const pair = {
     content: 'Pair\n[[image:1]]\n[[image:2]]', contentFormat: 'rich',
-    pictures: [picture('ff0000', 110), picture('0000ff', 96)],
+    pictures: [picture('ff0000', 100), picture('0000ff', 80)],
   }
   const practice = JSON.parse(await render({ practice: true, title: 'Practice', questions: [
     { ...pair, spaceMm: 80 },
     { content: 'Next', spaceMm: 0 },
     { content: 'Wide', pictures: [picture('ff0000', 40, 95), picture('0000ff', 40, 95)], spaceMm: 0, breakBefore: true },
+    { ...pair, pictures: [picture('ff0000', 79), picture('0000ff', 100)], spaceMm: 0, breakBefore: true },
   ] }, origin))
-  assert.deepEqual(practice.ranges, [{ start: 1, end: 1 }, { start: 1, end: 1 }, { start: 2, end: 2 }])
+  assert.deepEqual(practice.ranges, [
+    { start: 1, end: 1 }, { start: 1, end: 1 }, { start: 2, end: 2 }, { start: 3, end: 3 },
+  ])
   const worksheet = await render({ title: 'Worksheet', questions: [{
     ...pair, content: pair.content + '\n[[image:3]]',
     pictures: [...pair.pictures, picture('008800', 180)],
@@ -194,11 +197,11 @@ test('pair adjacent figures at full width and reserve space below the taller ima
     const task = getDocument({ data: new Uint8Array(Buffer.from(pdf, 'base64')), verbosity: 0 })
     try {
       const doc = await task.promise
-      assert.equal(doc.numPages, 2)
+      assert.equal(doc.numPages, isPractice ? 3 : 2)
       const first = await doc.getPage(1)
       const text = (await first.getTextContent()).items
       assert.ok(text.some(i => i.str.includes('Pair')), 'First page contains the question')
-      const pages = isPractice ? [1, 2] : [1]
+      const pages = isPractice ? [1, 2, 3] : [1]
       const urls = JSON.parse(await render({ action: 'pages', pdf, pages }, origin))
       const image = await loadImage(Buffer.from(urls[0].split(',')[1], 'base64'))
       const left = measure(image, 0), right = measure(image, 2)
@@ -212,6 +215,9 @@ test('pair adjacent figures at full width and reserve space below the taller ima
         const wide = await loadImage(Buffer.from(urls[1].split(',')[1], 'base64'))
         const top = measure(wide, 0), bottom = measure(wide, 2)
         assert.ok(Math.abs(bottom[0] - 95) < .6 && bottom[3] > top[3] + top[1])
+        const stacked = await loadImage(Buffer.from(urls[2].split(',')[1], 'base64'))
+        const shorter = measure(stacked, 0), taller = measure(stacked, 2)
+        assert.ok(taller[3] > shorter[3] + shorter[1], '79% stays on separate lines even when widths fit')
       }
     } finally { await task.destroy() }
   }
