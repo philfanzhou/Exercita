@@ -101,3 +101,65 @@ test('place a gallery figure beside the stem and a wide figure below it without 
   assert.ok(Math.abs(below[0] - 140) < 0.6 && Math.abs(below[2] - 35) < 0.6 && below[3] > 33)
   assert.ok(inline[2] > 20 && inline[2] < 60, 'Preserve a reference inside a sentence')
 })
+
+// Synthetic diagrams exercise the same five artboards as catalog uploads without using learner data.
+function diagram() {
+  const layers = [40, 50, 60, 80, 100].map((w, i) => {
+    const h = [90, 85, 55, 65, 28][i]
+    return `<svg class="size w${w}" width="100%" height="100%" viewBox="0 0 ${w} ${h}">
+      <rect width="${w}" height="${h}" fill="#ff0000"/>
+      <text x="3" y="8" font-size="3.792">V<tspan dy="1" font-size="3">1</tspan></text>
+    </svg>`
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 135" data-heights-mm="90 85 55 65 28">
+    <style>.size{display:none}.w40{display:inline}</style>${layers.join('')}</svg>`
+}
+
+test('select a vector layout by print width and paginate using its own height', async t => {
+  const server = createServer((req, res) => res.end(req.url === '/fixed'
+    ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20"><rect width="60" height="20" fill="#0000ff"/></svg>'
+    : diagram()))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const cases = [[40, 90], [50, 85], [60, 55], [80, 65], [100, 28], [55.5, 55.5 * 55 / 60]]
+  const questions = cases.map(([printWidthMm]) => ({
+    content: 'Diagram\n[[image:1]]', contentFormat: 'rich', options: ['[[image:2]]', 'Second'],
+    pictures: [{ path: origin + '/responsive', printWidthMm }, { path: origin + '/fixed', printWidthMm: 30 }],
+    spaceMm: 4, breakBefore: true,
+  }))
+  const preview = JSON.parse(await render({ practice: true, title: 'Diagrams', questions }, origin))
+  assert.deepEqual(preview.ranges, cases.map((_, i) => ({ start: i + 1, end: i + 1 })))
+  const ordinary = await render({ title: 'Worksheet', questions: [{ ...questions[2], spaceMm: null }] }, origin)
+  for (const [pdf, sizes] of [[preview.pdf, cases], [ordinary.toString('base64'), [cases[2]]]]) {
+    const pages = sizes.map((_, i) => i + 1)
+    const urls = JSON.parse(await render({ action: 'pages', pdf, pages }, origin))
+    for (const [i, url] of urls.entries()) {
+      const image = await loadImage(Buffer.from(url.split(',')[1], 'base64'))
+      for (const [channel, [w, h]] of [[0, sizes[i]], [2, [30, 10]]]) {
+        const [width, height] = measure(image, channel)
+        assert.ok(Math.abs(width - w) < 0.6 && Math.abs(height - h) < 0.6,
+          `Expected ${w} x ${h} mm, got ${width} x ${height}`)
+      }
+    }
+  }
+})
+
+test('reject invalid diagrams without rendering active or external content', async t => {
+  let source
+  const server = createServer((req, res) => res.end(source))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const origin = 'http://127.0.0.1:' + server.address().port
+  for (source of [diagram().replace('90 85', '90 84'), diagram().replaceAll('<rect', '<rect onclick="a"'),
+    diagram().replaceAll('<rect', '<image href="external"'), diagram().replaceAll('#ff0000', 'url(#color)')]) {
+    const child = spawn(process.execPath, ['render.cjs'], {
+      cwd: __dirname, env: { ...process.env, WORKSHEET_IMAGE_ORIGINS: origin },
+    })
+    child.stdin.end(JSON.stringify({ title: 'Invalid', questions: [{ picturePaths: [origin + '/diagram'] }] }))
+    const [status] = await once(child, 'close')
+    assert.equal(status, 1)
+  }
+})

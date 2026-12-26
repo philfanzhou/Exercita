@@ -37,6 +37,9 @@ async function imageData(source, width) {
   else if (data.toString('ascii', 0, 3) === 'GIF') type = 'gif'
   else if (data.toString('ascii', 0, 2) === 'BM') type = 'bmp'
   else if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') type = 'webp'
+  else if (size <= 512 * 1024 && data.toString('utf8', 0, 5) === '<svg ') {
+    return '<img alt="" data-mm="' + width + '" data-diagram="' + data.toString('base64') + '">'
+  }
   if (!type) throw Error('Unsupported question image')
   return '<img alt="" style="width:' + width + 'mm" src="data:image/' + type + ';base64,' + data.toString('base64') + '">'
 }
@@ -180,6 +183,7 @@ async function main() {
     const page = await browser.newPage({ javaScriptEnabled: false })
     await page.route(/^https?:/, (route) => route.abort())
     await page.setContent(html)
+    await page.evaluate(require('./diagrams.cjs'), !!input.practice)
     await page.evaluate(async () => {
       await document.fonts.ready
       await Promise.all([...document.images].map((image) => image.decode()))
