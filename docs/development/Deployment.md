@@ -46,3 +46,15 @@ The startup initializer applies the existing Homework schema and upgrade logic. 
 - The grading upgrade adds the grading type, maximum score and grade value. Historical normal assignments default to points out of 100, with existing scores copied to the new value. The legacy score column is retained.
 - The historical storage-reference snapshot cleanup still runs. The regression suite exercises the old schema and repeated initialization.
 - For assignment images, see [attachment storage and rollout](../database/tables/homework_attachment.md#upgrade-and-rollout). Validate Host readiness before switching caller traffic.
+
+## Pool budget in the launch script
+
+Export `Database__Pool__MaximumSize`, `Database__Pool__MinimumSize` and
+`Database__ApplicationName` per service before calling `start.sh`.
+For example, a maximum of 6 and minimum of 0 allow one pooled data source per
+replica to use up to six physical sessions. Include all replicas and rollout
+overlap in the server budget. The script accepts positive maxima and nonnegative
+minima in decimal without leading zeros (up to nine digits). Set both together.
+Confirm pooling is enabled and inspect the effective settings at startup and in
+`pg_stat_activity`. Unset these variables and recreate the container with its
+previous configuration to roll back.
