@@ -88,6 +88,9 @@ jobs:
           push: false
           load: true
           tags: exercita:ci
+          # Release publishing writes this registry cache. Actions caches are scoped to one ref,
+          # so the previous scope could never be restored here.
+          cache-from: type=registry,ref=ghcr.io/philfanzhou/exercita:buildcache
 
       - name: Verify PDF pagination and QR codes in the release image
         run: docker run --rm --network none --entrypoint node exercita:ci --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs

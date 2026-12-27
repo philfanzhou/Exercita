@@ -6,7 +6,7 @@ ENV ASPNETCORE_HTTP_PORTS=""
 WORKDIR /app
 EXPOSE 5009
 
-FROM ${SDK_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${SDK_IMAGE} AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
 
@@ -26,12 +26,13 @@ FROM node:26-bookworm-slim AS renderer
 WORKDIR /renderer
 COPY src/Host/renderer/package*.json ./
 RUN npm ci --omit=dev
-COPY src/Host/renderer/*.cjs ./
 
 FROM base AS final
 USER root
 COPY --from=renderer /usr/local/bin/node /usr/local/bin/node
-COPY --from=renderer /renderer /app/renderer
+COPY --from=renderer /renderer/node_modules /app/renderer/node_modules
+COPY --from=renderer /renderer/package.json /app/renderer/package.json
+COPY --from=renderer /renderer/package-lock.json /app/renderer/package-lock.json
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/worksheet-browsers
 # Node 26 links libatomic, which the .NET runtime image does not ship.
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
@@ -40,5 +41,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/publish .
+# Renderer scripts change independently of Chromium and the .NET publish output, so they stay
+# in the last layer to keep the browser install cached across such edits.
+COPY src/Host/renderer/*.cjs /app/renderer/
 
 ENTRYPOINT ["dotnet", "Exercita.Host.dll"]
