@@ -133,122 +133,123 @@ public class HomeworkRepository : IHomeworkRepository
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
         string studentId, int subject, int status, string? homeworkType, int page, int size)
     {
-        var query = _dbContext.Homeworks.Where(h => h.StudentId == studentId && h.HomeworkType != HomeworkTypeConstants.VocabularyPlan);
+        var query = _dbContext.Homeworks.AsNoTracking().Where(h => h.StudentId == studentId &&
+            (h.HomeworkType == HomeworkTypeConstants.Normal || h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn));
         if (subject > 0) query = query.Where(h => h.Subject == subject);
         if (!string.IsNullOrWhiteSpace(homeworkType))
             query = query.Where(h => h.HomeworkType == homeworkType);
 
-        var allRows = await query.AsNoTracking().ToListAsync();
-        // Counts mirror a status-filtered total for the same subject/homeworkType: only Normal
-        // rows carry a status, and the status filter below never matches PeriodicCheckIn batches.
-        var statusCounts = allRows
-            .Where(h => h.HomeworkType == HomeworkTypeConstants.Normal)
-            .GroupBy(h => h.Status)
-            .ToDictionary(group => group.Key, group => group.Count());
-        var rows = allRows;
-        if (status > 0)
-            rows = rows.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal && h.Status == status).ToList();
+        var normal = query.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal);
+        var statusCounts = await normal.GroupBy(h => h.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count);
 
-        var homeworkIds = rows.Select(h => h.Id).ToList();
-        var normalThumbnailByHomework = await GetNormalThumbnailIndexAsync(homeworkIds);
-        var periodicThumbnailByHomework = await GetPeriodicThumbnailIndexAsync(homeworkIds);
-
-        var summaries = new List<TeacherTaskSummaryModel>();
-        summaries.AddRange(rows
-            .Where(h => h.HomeworkType == HomeworkTypeConstants.Normal)
-            .Select(h => new TeacherTaskSummaryModel
-            {
-                Id = h.Id,
-                StudentId = h.StudentId,
-                TeacherId = h.TeacherId,
-                Subject = h.Subject,
-                Title = h.Title ?? string.Empty,
-                Status = h.Status,
-                StudentCount = 1,
-                GradingType = h.GradingType ?? GradingTypeConstants.Points,
-                MaxScore = h.GradingType is null or GradingTypeConstants.Points ? h.MaxScore ?? 100m : null,
-                Deadline = h.Deadline,
-                CreatedAt = h.CreatedAt,
-                AssignedAt = h.AssignedAt ?? h.CreatedAt,
-                HomeworkType = HomeworkTypeConstants.Normal,
-                ThumbnailImagePath = normalThumbnailByHomework.GetValueOrDefault(h.Id),
-            }));
-
-        var periodicGroups = rows
-            .Where(h => h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
-            .GroupBy(h => h.BatchId.HasValue
-                ? $"batch:{h.BatchId.Value:N}"
-                : $"legacy:{h.TeacherId}|{h.Title}|{h.Subject}|{h.StartDate}|{h.PeriodDays}");
-
-        foreach (var group in periodicGroups)
+        // One student is already selected. Only legacy check-ins need the configuration
+        // columns to distinguish batches. Each normal assignment remains its own task.
+        var groups = query.GroupBy(h => new
         {
-            var first = group.OrderBy(h => h.Id).First();
-            summaries.Add(new TeacherTaskSummaryModel
+            NormalId = h.HomeworkType == HomeworkTypeConstants.Normal ? (Guid?)h.Id : null,
+            Batch = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn ? h.BatchId : null,
+            Teacher = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.TeacherId : null,
+            Title = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.Title ?? "" : null,
+            Subject = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.Subject : 0,
+            Start = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.StartDate : null,
+            Days = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.PeriodDays : null,
+        });
+
+        var total = status > 0 ? statusCounts.GetValueOrDefault(status) : await groups.CountAsync();
+        var offset = (long)(page - 1) * size;
+        if (offset >= total) return ([], total, statusCounts);
+
+        // A status filter rules out every check-in. Avoid grouping on this common path.
+        var pageGroups = status > 0
+            ? await normal.Where(h => h.Status == status)
+                .OrderByDescending(h => h.AssignedAt ?? h.CreatedAt).ThenBy(h => h.Id)
+                .Skip((int)offset).Take(size)
+                .Select(h => new { h.Id, h.CreatedAt, AssignedAt = h.AssignedAt ?? h.CreatedAt, Members = new[] { h.Id } })
+                .ToListAsync()
+            : await groups.OrderByDescending(g => g.Max(h => h.AssignedAt ?? h.CreatedAt))
+                // PostgreSQL 15 has no min(uuid). Fixed-width UUID text has the same order
+                // and uses a single aggregate instead of a correlated sort for every batch.
+                .ThenBy(g => g.Min(h => h.Id.ToString()))
+                .Skip((int)offset).Take(size)
+                .Select(g => new
+                {
+                    Id = Guid.Parse(g.Min(h => h.Id.ToString())!),
+                    CreatedAt = g.Max(h => h.CreatedAt),
+                    AssignedAt = g.Max(h => h.AssignedAt ?? h.CreatedAt),
+                    Members = g.Select(h => h.Id).ToArray()
+                }).ToListAsync();
+
+        var ids = pageGroups.Select(g => g.Id).ToArray();
+        var rows = await query.Where(h => ids.Contains(h.Id)).Select(h => new
+        {
+            h.Id, h.StudentId, h.TeacherId, h.Subject, h.Title, h.HomeworkType, h.Status,
+            h.GradingType, h.MaxScore, h.Deadline, h.BatchId, h.StartDate, h.PeriodDays
+        }).ToDictionaryAsync(h => h.Id);
+        var normalIds = rows.Values.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal).Select(h => h.Id).ToList();
+        var periodicIds = pageGroups.Where(g => rows.GetValueOrDefault(g.Id)?.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
+            .SelectMany(g => g.Members).ToList();
+        var submissions = await GetSubmissionSummariesAsync(normalIds);
+        var checkIns = await GetCheckInSummariesAsync(periodicIds, studentId);
+
+        var items = new List<TeacherTaskSummaryModel>();
+        foreach (var group in pageGroups)
+        {
+            if (!rows.TryGetValue(group.Id, out var h)) continue;
+            var isNormal = h.HomeworkType == HomeworkTypeConstants.Normal;
+            items.Add(new TeacherTaskSummaryModel
             {
-                Id = first.Id,
-                BatchId = first.BatchId,
-                StudentId = first.StudentId,
-                TeacherId = first.TeacherId,
-                Subject = first.Subject,
-                Title = first.Title ?? string.Empty,
-                Status = null,
-                StartDate = first.StartDate,
-                PeriodDays = first.PeriodDays,
-                StudentCount = group.Select(h => h.StudentId).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                CreatedAt = group.Max(h => h.CreatedAt),
-                AssignedAt = group.Max(h => h.AssignedAt ?? h.CreatedAt),
-                HomeworkType = HomeworkTypeConstants.PeriodicCheckIn,
-                ThumbnailImagePath = group
-                    .Select(h => periodicThumbnailByHomework.GetValueOrDefault(h.Id))
-                    .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+                Id = h.Id, StudentId = h.StudentId, TeacherId = h.TeacherId, Subject = h.Subject,
+                Title = h.Title ?? string.Empty, HomeworkType = h.HomeworkType, StudentCount = 1,
+                CreatedAt = group.CreatedAt, AssignedAt = group.AssignedAt,
+                Status = isNormal ? h.Status : null,
+                GradingType = isNormal ? h.GradingType ?? GradingTypeConstants.Points : null,
+                MaxScore = isNormal && h.GradingType is null or GradingTypeConstants.Points ? h.MaxScore ?? 100m : null,
+                Deadline = isNormal ? h.Deadline : null,
+                BatchId = isNormal ? null : h.BatchId,
+                StartDate = isNormal ? null : h.StartDate,
+                PeriodDays = isNormal ? null : h.PeriodDays,
+                ThumbnailImagePath = isNormal ? submissions.GetValueOrDefault(h.Id).Thumbnail
+                    : group.Members.Select(id => checkIns.GetValueOrDefault(id).Thumbnail).FirstOrDefault(path => path != null),
+                SubmissionSummary = isNormal && h.Status is (int)HomeworkStatus.Submitted or (int)HomeworkStatus.Reviewed
+                    ? submissions.GetValueOrDefault(h.Id).Summary : null,
+                // Ambiguous historic batches still use the original sibling lookup.
+                SubmittedDays = !isNormal && group.Members.Length == 1 && Guid.TryParse(studentId, out _)
+                    ? checkIns.GetValueOrDefault(h.Id).Days : null,
             });
         }
-
-        var ordered = summaries
-            .OrderByDescending(item => item.AssignedAt ?? item.CreatedAt)
-            .ThenBy(item => item.Id)
-            .ToList();
-        var totalCount = ordered.Count;
-        return (ordered.Skip((page - 1) * size).Take(size).ToList(), totalCount, statusCounts);
+        return (items, total, statusCounts);
     }
 
-    // First non-empty image path on the Normal submission detail row, keyed by homework.
-    private async Task<Dictionary<Guid, string>> GetNormalThumbnailIndexAsync(List<Guid> homeworkIds)
+    private async Task<Dictionary<Guid, (string? Thumbnail, SubmissionSummary Summary)>> GetSubmissionSummariesAsync(
+        List<Guid> homeworkIds)
     {
+        if (homeworkIds.Count == 0) return [];
         var details = await _dbContext.HomeworkDetails.AsNoTracking()
-            .Where(detail => homeworkIds.Contains(detail.HomeworkId))
-            .Select(detail => new { detail.HomeworkId, detail.ImagePaths })
-            .ToListAsync();
-        return details
-            .Select(detail => new
+            .Where(d => homeworkIds.Contains(d.HomeworkId))
+            .Select(d => new
             {
-                detail.HomeworkId,
-                ThumbnailImagePath = detail.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
-            })
-            .Where(detail => detail.ThumbnailImagePath != null)
-            .ToDictionary(detail => detail.HomeworkId, detail => detail.ThumbnailImagePath!);
+                d.HomeworkId, d.ImagePaths, d.SubmissionComments, d.SubmittedAt,
+                GradeValue = d.GradeValue ?? d.Score, d.ReviewComments, d.ReviewedAt
+            }).ToListAsync();
+        return details.ToDictionary(d => d.HomeworkId, d => (
+            d.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+            new SubmissionSummary(d.ImagePaths.Distinct().Count(), d.SubmissionComments, d.SubmittedAt,
+                d.GradeValue, d.ReviewComments, d.ReviewedAt)));
     }
 
-    // First non-empty image across the daily submissions of a PeriodicCheckIn batch, in calendar order.
-    private async Task<Dictionary<Guid, string>> GetPeriodicThumbnailIndexAsync(List<Guid> homeworkIds)
+    private async Task<Dictionary<Guid, (string? Thumbnail, int Days)>> GetCheckInSummariesAsync(
+        List<Guid> homeworkIds, string studentId)
     {
-        var submissions = await _dbContext.HomeworkDailySubmissions.AsNoTracking()
-            .Where(submission => homeworkIds.Contains(submission.HomeworkId))
-            .OrderBy(submission => submission.SubDate)
-            .ThenBy(submission => submission.SubmittedAt)
-            .ThenBy(submission => submission.CreatedAt)
-            .Select(submission => new { submission.HomeworkId, submission.ImagePaths })
-            .ToListAsync();
-        return submissions
-            .GroupBy(submission => submission.HomeworkId)
-            .Select(group => new
-            {
-                HomeworkId = group.Key,
-                ThumbnailImagePath = group
-                    .SelectMany(submission => submission.ImagePaths)
-                    .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
-            })
-            .Where(submission => submission.ThumbnailImagePath != null)
-            .ToDictionary(submission => submission.HomeworkId, submission => submission.ThumbnailImagePath!);
+        if (homeworkIds.Count == 0) return [];
+        var query = _dbContext.HomeworkDailySubmissions.AsNoTracking()
+            .Where(s => homeworkIds.Contains(s.HomeworkId));
+        if (Guid.TryParse(studentId, out var student)) query = query.Where(s => s.StudentId == student);
+        var submissions = await query.OrderBy(s => s.SubDate).ThenBy(s => s.SubmittedAt).ThenBy(s => s.CreatedAt)
+            .Select(s => new { s.HomeworkId, s.ImagePaths, s.Status, s.SubDate }).ToListAsync();
+        return submissions.GroupBy(s => s.HomeworkId).ToDictionary(g => g.Key, g => (
+            g.SelectMany(s => s.ImagePaths).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+            g.Where(s => s.Status == SubmissionStatusConstants.Submitted).Select(s => s.SubDate).Distinct().Count()));
     }
 }

@@ -65,7 +65,7 @@ public static class WorksheetEndpoints
     {
         var sheet = await db.Worksheets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id && w.TeacherId == teacherId &&
             w.StudentId == studentId && w.Subject == subject && w.ExpiresAt > DateTimeOffset.UtcNow && w.ByteLength > 0, ct);
-        return sheet == null ? Results.NotFound() : Results.File(await files.ReadAsync(sheet.ObjectKey, ct), "application/pdf");
+        return sheet == null ? Results.NotFound() : files.Download(sheet.ObjectKey);
     }
 
     private static async Task<IResult> PublicationStateAsync(Guid id, Guid teacherId, Guid studentId, int subject,
@@ -115,6 +115,6 @@ public static class WorksheetEndpoints
     {
         var sheet = await db.Worksheets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id && w.StudentId == studentId &&
             w.PublicationHash != null && db.Homeworks.Any(h => h.Id == id && h.DeletedAt == null), ct);
-        return sheet == null ? Results.NotFound() : Results.File(await files.ReadAsync(sheet.ObjectKey, ct), "application/pdf", sheet.Title + ".pdf");
+        return sheet == null ? Results.NotFound() : files.Download(sheet.ObjectKey, sheet.Title + ".pdf");
     }
 }

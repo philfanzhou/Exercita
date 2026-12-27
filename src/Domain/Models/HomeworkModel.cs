@@ -90,6 +90,8 @@ public class TeacherTaskSummaryModel
     public DateTimeOffset? AssignedAt { get; set; }
     public string HomeworkType { get; set; } = HomeworkTypeConstants.Normal;
     public string? ThumbnailImagePath { get; set; }
+    public SubmissionSummary? SubmissionSummary { get; set; }
+    public int? SubmittedDays { get; set; }
 
     /// <summary>Referenced vocabulary learning plan; only set for VocabularyPlan homework.
     /// Null for every other type.</summary>

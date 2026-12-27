@@ -14,6 +14,46 @@ namespace Exercita.Service.Tests;
 public sealed class HomeworkAssignmentPostgresTests
 {
     [PostgresFact]
+    public async Task TaskPagesGroupBeforePagingAndKeepStatusCountsAsync()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var db = new HomeworkDbContext(options);
+            var student = Guid.NewGuid().ToString();
+            var teacher = Guid.NewGuid();
+            var batch = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+            for (var i = 0; i < 100; i++)
+                db.Homeworks.Add(new HomeworkEntity
+                {
+                    StudentId = student, TeacherId = teacher, Title = $"Homework {i}", Subject = 2,
+                    HomeworkType = HomeworkTypeConstants.Normal, Status = 1 + i % 2, CreatedAt = now.AddDays(-i)
+                });
+            foreach (var id in new Guid?[] { null, null, batch, batch })
+                db.Homeworks.Add(new HomeworkEntity
+                {
+                    StudentId = student, TeacherId = teacher, Title = "Check-in", Subject = 2,
+                    HomeworkType = HomeworkTypeConstants.PeriodicCheckIn, BatchId = id, Status = 1,
+                    CreatedAt = now.AddDays(-101), AssignedAt = now.AddDays(id == null ? 1 : 2)
+                });
+            await db.SaveChangesAsync();
+
+            var repo = new HomeworkRepository(db);
+            var first = await repo.GetStudentTasksAsync(student, 2, 0, null, 1, 3);
+            first.TotalCount.Should().Be(102);
+            first.Items.Select(x => x.Title).Should().Equal("Check-in", "Check-in", "Homework 0");
+            first.Items[0].BatchId.Should().Be(batch);
+            first.Items[1].BatchId.Should().BeNull();
+            var second = await repo.GetStudentTasksAsync(student, 2, 0, null, 2, 3);
+            second.Items.Select(x => x.Title).Should().Equal("Homework 1", "Homework 2", "Homework 3");
+            var filtered = await repo.GetStudentTasksAsync(student, 2, 2, null, 2, 2);
+            filtered.Items.Select(x => x.Title).Should().Equal("Homework 5", "Homework 7");
+            filtered.TotalCount.Should().Be(50);
+            filtered.StatusCounts[1].Should().Be(50);
+        });
+    }
+
+    [PostgresFact]
     public async Task Migration_PreservesOldHomeworkAndSubmissionImages_AndIsRepeatable()
     {
         await WithDatabase(async options =>
