@@ -40,7 +40,8 @@ test('re-practice packs options in reading order at their printed widths', async
   const options = n => ['甲', '乙', '丙', '丁'].map(label => label + '选'.repeat(n))
   const rows = [
     ['$x^2$', '电流', '电压', '电阻'],
-    options(15),
+    ['MMMMMMMMMM', 'i', 'MMMMMMMMMM', 'xx'],
+    [options(15)[0], options(9)[1], options(9)[2], options(15)[3]],
     options(30),
     ['甲\n补充说明', '乙', '丙', '丁'],
   ]
@@ -54,7 +55,7 @@ test('re-practice packs options in reading order at their printed widths', async
     const page = await doc.getPage(1)
     const items = (await page.getTextContent()).items
     const labels = items.filter(i => /^[A-D]\.$/.test(i.str))
-    assert.equal(labels.length, 16)
+    assert.equal(labels.length, 20)
     const lines = new Map()
     for (const label of labels) {
       const y = Math.round(label.transform[5])
@@ -63,8 +64,20 @@ test('re-practice packs options in reading order at their printed widths', async
     }
     const order = [...lines.values()].map(line =>
       line.sort((a,b) => a.transform[4] - b.transform[4]).map(i => i.str[0]).join(''))
-    assert.deepEqual(order, ['ABCD', 'AB', 'CD', 'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'])
-    for (const item of items) assert.ok(item.transform[4] + item.width < page.view[2] - 13 * mm)
+    assert.deepEqual(order, ['ABCD', 'ABCD', 'AB', 'CD', 'A', 'B', 'C', 'D', 'A', 'B', 'C', 'D'])
+    const [, single, upper, lower] = lines.values()
+    const x = item => item.transform[4]
+    const gaps = single.slice(1).map((next, i) => {
+      const text = items.filter(item => item.str.trim() && Math.abs(item.transform[5] - next.transform[5]) < 1 &&
+        x(item) >= x(single[i]) && x(item) < x(next))
+      return (x(next) - Math.max(...text.map(item => x(item) + item.width))) / mm
+    })
+    assert.ok(Math.min(...gaps) >= 4.5 && Math.max(...gaps) - Math.min(...gaps) < 0.6, gaps.join(', '))
+    for (const i of [0, 1]) assert.ok(Math.abs(x(upper[i]) - x(lower[i])) < 0.5 * mm)
+    // PDF.js synthesizes whitespace spanning the gap between separate text runs.
+    for (const item of items) {
+      if (item.str.trim()) assert.ok(x(item) + item.width < page.view[2] - 13 * mm)
+    }
   } finally { await task.destroy() }
 })
 

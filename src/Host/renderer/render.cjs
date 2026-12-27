@@ -204,6 +204,7 @@ async function main() {
     '.figure-row{display:flex;align-items:center;justify-content:center;gap:6mm;margin:2mm 0;break-inside:avoid}.figure-row>img{flex:none}' +
     '.stem.illustrated{display:flow-root;text-wrap:pretty}.stem.illustrated>img:first-child{float:right;margin-left:5mm}' +
     '.practice-question ul.packed{display:grid;gap:1mm 5mm;align-items:center;grid-template-columns:repeat(var(--columns),minmax(max-content,1fr))}' +
+    '.practice-question ul.packed.single-row{grid-template-columns:repeat(var(--columns),max-content);justify-content:space-between}' +
     '.practice-question ul.packed li{margin:0;break-inside:avoid}' +
     // A zero-space question still needs a nonempty link rectangle for its PDF end marker.
     '.answer-space{display:block;clear:both;min-height:1px}' +
@@ -237,7 +238,11 @@ async function main() {
         list.classList.add('packed')
         for (const columns of count > 2 ? [Math.min(count, 4), 2] : [2]) {
           list.style.setProperty('--columns', columns)
-          if (list.scrollWidth <= list.clientWidth) break
+          if (list.scrollWidth <= list.clientWidth) {
+            // Share spare width between choices only when no other row needs column alignment.
+            if (columns === count) list.classList.add('single-row')
+            break
+          }
           if (columns === 2) list.classList.remove('packed')
         }
         list.style.removeProperty('width')
