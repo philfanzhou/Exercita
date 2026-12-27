@@ -76,6 +76,30 @@ test('independent widths and proportional heights in the stem and options', asyn
   }
 })
 
+test('one row of mixed choices uses the printed picture widths and reaches both margins', async t => {
+  const server = createServer((req, res) => {
+    const color = req.url === '/first' ? 'red' : 'blue'
+    res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20">' +
+      '<rect width="60" height="20" fill="' + color + '"/></svg>')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const { pdf } = JSON.parse(await render({ practice: true, title: 'Choices', questions: [{
+    content: 'Choose', contentFormat: 'rich', spaceMm: 5,
+    options: ['[[image:1]]', 'Text', '$x^2$', '[[image:2]]'],
+    pictures: [{ path: origin + '/first', printWidthMm: 36 }, { path: origin + '/last', printWidthMm: 21 }],
+  }] }, origin))
+  const [url] = JSON.parse(await render({ action: 'pages', pdf, pages: [1] }, origin))
+  const image = await loadImage(Buffer.from(url.split(',')[1], 'base64'))
+  const [w1, h1, x1, y1] = measure(image, 0)
+  const [w2, h2, x2, y2] = measure(image, 2)
+  assert.ok(Math.abs(w1 - 36) < 0.6 && Math.abs(w2 - 21) < 0.6)
+  assert.ok(x1 > 21 && x1 < 30 && Math.abs(x2 + w2 - 196) < 0.6)
+  assert.ok(Math.abs(y1 + h1 / 2 - y2 - h2 / 2) < 0.6)
+})
+
 test('place a gallery figure beside the stem and a wide figure below it without scaling', async t => {
   const canvas = createCanvas(400, 200)
   const ctx = canvas.getContext('2d')
