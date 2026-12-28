@@ -1,0 +1,149 @@
+using System.Net;
+using System.Text.Json;
+using Exercita.Database;
+using Exercita.Database.Entities;
+using Exercita.Database.Repositories;
+using Exercita.Domain.Repositories;
+using Exercita.Domain.Services;
+using Exercita.Host.PhotoReviews;
+using Exercita.Host.Worksheets;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using static Exercita.Host.PhotoReviews.HomeworkReview;
+
+namespace Exercita.Service.Tests;
+
+public sealed class PhotoReviewTests
+{
+    [Fact]
+    public void EnforceAnswerAndGradingPolicy()
+    {
+        var a = new Answer("2a", "correct", .25, .5, .1, .1);
+        ValidateAnswers([a], null);
+        ValidateAnswers([a with { Judgement = "unclear" }], null);
+        ValidateAnswers([], "promptOnly");
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([a with { Hint = "great" }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([a with { X = .95 }], null));
+        foreach (var judgement in new[] { "wrong", "incomplete", "missing" })
+        {
+            Assert.Throws<ReviewConflict>(() => ValidateAnswers([a with { Judgement = judgement }], null));
+            ValidateAnswers([a with { Judgement = judgement, Hint = "Check units" }], null);
+        }
+        HomeworkDomainService.ValidateReviewGrade("Points", 60, 59.5m);
+        HomeworkDomainService.ValidateReviewGrade("Percentage", null, 100);
+        HomeworkDomainService.ValidateReviewGrade("CommentOnly", null, null);
+        Assert.Throws<HomeworkValidationException>(() => HomeworkDomainService.ValidateReviewGrade("CommentOnly", null, 0));
+        Assert.Throws<HomeworkValidationException>(() => HomeworkDomainService.ValidateReviewGrade("Percentage", null, 101));
+        Assert.Throws<HomeworkValidationException>(() => HomeworkDomainService.ValidateReviewGrade("Points", 60, 61));
+    }
+
+    [Fact]
+    public void NewPreviewsInvalidateOldTokensAndCannotCrossGrants()
+    {
+        using var drafts = new ReviewDrafts();
+        var old = drafts.SetPreview("original", 1, "old");
+        var current = drafts.SetPreview("original", 1, "current");
+        Assert.Throws<ReviewConflict>(() => drafts.Latest<string>("original", 1, old));
+        Assert.Throws<ReviewConflict>(() => drafts.Latest<string>("other", 1, current));
+        Assert.Equal("current", drafts.Latest<string>("original", 1, current));
+    }
+
+    public sealed class ReviewFactAttribute : FactAttribute
+    {
+        public ReviewFactAttribute()
+        {
+            if (new[] { PostgresFactAttribute.Variable, "PRACTICE_TEST_RENDERER" }
+                .Any(k => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(k))))
+                Skip = "Requires disposable PostgreSQL and the installed renderer.";
+        }
+    }
+
+    private sealed class Photos : HttpMessageHandler, IHttpClientFactory
+    {
+        public byte[] Image { get; set; } = [];
+        public HttpClient CreateClient(string name) => new(this, false) { BaseAddress = new Uri("http://photos.invalid") };
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Image) });
+    }
+
+    private sealed class RejectReview(HomeworkDbContext db) : IUnitOfWork
+    {
+        public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            var saved = await db.SaveChangesAsync(cancellationToken);
+            if (db.HomeworkProcessLogs.Local.Count > 0) throw new InvalidOperationException("Simulated failure.");
+            return saved;
+        }
+
+        public Task LockDailySubmissionAsync(Guid homeworkId, Guid studentId, DateOnly day,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    [ReviewFact]
+    public async Task ValidateEveryPhotoAndRollbackBeforePublishingAsync()
+    {
+        await using var database = await PostgresDatabase.CreateAsync();
+        var student = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var grant = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var paths = Enumerable.Range(1, 9).Select(_ => $"uploads/homework/{id}/{student}/{Guid.NewGuid():N}.jpg").ToList();
+        await using (var db = database.Context())
+        {
+            await DatabaseInitializer.InitializeAsync(db, NullLoggerFactory.Instance);
+            db.Homeworks.Add(new HomeworkEntity { Id = id, StudentId = student.ToString(), Status = 2, Subject = 5,
+                TeacherId = actor, Title = "Test", GradingType = "CommentOnly" });
+            db.HomeworkDetails.Add(new HomeworkDetailEntity { HomeworkId = id, ImagePaths = paths,
+                SubmittedAt = DateTimeOffset.Parse("2026-01-01T16:01:00Z") });
+            await db.SaveChangesAsync();
+        }
+        using var photos = new Photos();
+        using var drafts = new ReviewDrafts();
+        var renderer = new WorksheetRenderer(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Worksheets:RendererPath"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_RENDERER") }).Build());
+        async Task<JsonElement> Run(string operation, Input input, int subject = 5, bool fail = false)
+        {
+            await using var db = database.Context();
+            var domain = new HomeworkDomainService(new HomeworkRepository(db), new HomeworkDetailRepository(db),
+                new HomeworkProcessLogRepository(db), new HomeworkDailySubmissionRepository(db),
+                fail ? new RejectReview(db) : new UnitOfWork(db),
+                NullLogger<HomeworkDomainService>.Instance, new HomeworkAnnotationRepository(db));
+            var service = new HomeworkReview(db, domain, renderer, drafts, photos);
+            var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation == "submit", input),
+                operation, default);
+            return result is IValueHttpResult response
+                ? JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web) : default;
+        }
+        Assert.Equal(JsonValueKind.Undefined, (await Run("context", new Input(id), 4)).ValueKind);
+        var context = await Run("context", new Input(Subject: 5, SubmittedOn: new DateOnly(2026, 1, 2)));
+        var data = context.GetProperty("data");
+        Assert.Contains("ruoyu-homework-review", data.GetProperty("skill").GetString());
+        photos.Image = context.GetProperty("images")[0].GetBytesFromBase64();
+        var start = new Input(id, Snapshot: data.GetProperty("snapshot").GetString());
+        var tokens = new List<Guid>();
+        for (var i = 1; i <= paths.Count; i++)
+        {
+            var page = (await Run("page", start with { Position = i })).GetProperty("data");
+            var input = start with { PageToken = page.GetProperty("pageToken").GetGuid(),
+                Answers = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web) };
+            var preview = (await Run("preview", input)).GetProperty("data");
+            tokens.Add(preview.GetProperty("previewToken").GetGuid());
+        }
+        var ready = start with { PreviewTokens = tokens.ToArray(), Comment = "Check subtraction." };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens[..8].ToArray() }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens.AsEnumerable().Reverse().ToArray() }));
+        await Assert.ThrowsAsync<HomeworkValidationException>(() => Run("validate", ready with { GradeValue = 0 }));
+        var valid = (await Run("validate", ready)).GetProperty("data");
+        var publish = start with { ValidationToken = valid.GetProperty("validationToken").GetGuid() };
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run("submit", publish, fail: true));
+        Assert.Equal("Simulated failure.", failure.Message);
+        Assert.Equal(0L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
+        var receipt = (await Run("submit", publish)).GetProperty("data");
+        Assert.True(receipt.GetProperty("verified").GetBoolean());
+        Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
+        Assert.Equal(3, await database.ScalarAsync<int>("SELECT status FROM homework"));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", publish));
+    }
+}

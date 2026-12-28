@@ -122,6 +122,16 @@ public partial class HomeworkDomainService
         homework.MaxScore = null;
     }
 
+    public static void ValidateReviewGrade(string? gradingType, decimal? maxScore, decimal? gradeValue)
+    {
+        var homework = new HomeworkModel
+        {
+            HomeworkType = HomeworkTypeConstants.Normal, GradingType = gradingType, MaxScore = maxScore
+        };
+        NormalizeGrading(homework);
+        ValidateGradeValue(homework, gradeValue);
+    }
+
     private static void ValidateGradeValue(HomeworkModel homework, decimal? gradeValue)
     {
         if (homework.GradingType == GradingTypeConstants.CommentOnly)
