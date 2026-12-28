@@ -250,10 +250,16 @@ public class HomeworkRepository : IHomeworkRepository
         var query = _dbContext.HomeworkDailySubmissions.AsNoTracking()
             .Where(s => homeworkIds.Contains(s.HomeworkId));
         if (Guid.TryParse(studentId, out var student)) query = query.Where(s => s.StudentId == student);
-        var submissions = await query.OrderBy(s => s.SubDate).ThenBy(s => s.SubmittedAt).ThenBy(s => s.CreatedAt)
-            .Select(s => new { s.HomeworkId, s.ImagePaths, s.Status, s.SubDate }).ToListAsync(cancellationToken);
-        return submissions.GroupBy(s => s.HomeworkId).ToDictionary(g => g.Key, g => (
-            g.SelectMany(s => s.ImagePaths).FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
-            g.Where(s => s.Status == SubmissionStatusConstants.Submitted).Select(s => s.SubDate).Distinct().Count()));
+        var dayCounts = await query.Where(s => s.Status == SubmissionStatusConstants.Submitted)
+            .GroupBy(s => s.HomeworkId)
+            .Select(group => new { HomeworkId = group.Key, Days = group.Select(s => s.SubDate).Distinct().Count() })
+            .ToDictionaryAsync(row => row.HomeworkId, row => row.Days);
+        var firstPages = await query.OrderBy(s => s.SubDate).ThenBy(s => s.SubmittedAt).ThenBy(s => s.CreatedAt)
+            .GroupBy(s => s.HomeworkId)
+            .Select(group => new { HomeworkId = group.Key, ImagePaths = group.First().ImagePaths })
+            .ToListAsync();
+        return firstPages.ToDictionary(row => row.HomeworkId, row => (
+            row.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
+            dayCounts.GetValueOrDefault(row.HomeworkId)));
     }
 }

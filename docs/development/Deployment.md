@@ -64,3 +64,16 @@ and `Database__Pool__PruningIntervalSeconds`. Use positive decimal integers up
 to nine digits. Configure them together, for example 60 and 5. The idle lifetime
 must cover the pruning interval. Verify session counts and connection checkout
 latency after a burst. Restore the previous settings to roll back.
+
+## Optional download concurrency
+
+When large downloads contend with interactive writes on a shared storage node,
+set `Oss__DownloadConcurrency` to a positive integer from 1 to 9999 before
+running `start.sh`. This sets `Oss:DownloadConcurrency`. Omit the setting
+to keep the previous unlimited behavior.
+
+The per-instance limit applies to S3 worksheet downloads while streaming PDFs to clients. Digest-verified internal reads, writes and deletes are unchanged.
+Waiting callers can cancel. Budget all replicas together. A lower limit can
+increase download latency. Compare download throughput and P95 with edit
+and CRUD P95 under concurrent load before retaining a value. To roll back,
+remove the setting and restart the service.
