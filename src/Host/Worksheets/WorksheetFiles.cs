@@ -5,7 +5,7 @@ using Microsoft.Net.Http.Headers;
 
 namespace Exercita.Host.Worksheets;
 
-public sealed class WorksheetFiles : IDisposable
+public class WorksheetFiles : IDisposable
 {
     private readonly AmazonS3Client client;
     private readonly string bucket;
@@ -64,13 +64,13 @@ public sealed class WorksheetFiles : IDisposable
             if (entityTag != null)
             {
                 context.Response.Headers.ETag = entityTag.ToString();
+                context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
                 var ifNoneMatch = context.Request.GetTypedHeaders().IfNoneMatch;
                 if (ifNoneMatch.Any(tag => tag.Tag == "*" || tag.Tag == entityTag.Tag))
                 {
                     context.Response.StatusCode = StatusCodes.Status304NotModified;
                     return;
                 }
-                context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
             }
             var ct = context.RequestAborted;
             if (slots != null) await slots.WaitAsync(ct);
@@ -84,7 +84,7 @@ public sealed class WorksheetFiles : IDisposable
         }
     }
 
-    public Task DeleteAsync(string key, CancellationToken ct) => client.DeleteObjectAsync(bucket, key, ct);
+    public virtual Task DeleteAsync(string key, CancellationToken ct) => client.DeleteObjectAsync(bucket, key, ct);
     public void Dispose()
     {
         downloads?.Dispose();

@@ -80,6 +80,7 @@ public static class PracticeRoutes
             catch (PracticeConflict e) { return Results.Conflict(new { message = e.Message }); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "内容已变更，请刷新后重试" }); }
             catch (JsonException) { return Results.BadRequest(); }
+            catch (BadHttpRequestException e) { return Results.StatusCode(e.StatusCode); }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 app.Logger.LogWarning("Repractice command failed ({Category})", e.GetType().Name);
@@ -92,6 +93,8 @@ public static class PracticeRoutes
 public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders providers, WorksheetRenderer renderer,
     IServiceProvider services, Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
 {
+    /// <summary>Largest practice photo forwarded to a client, matching the upload size limit.</summary>
+    public const int MaxPhotoBytes = 10 * 1024 * 1024;
     private WorksheetFiles Files => services.GetRequiredService<WorksheetFiles>();
     private Scope scope = null!;
     private Input Body => scope.Body;
@@ -145,9 +148,15 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
         prefetchedScan = null;
         if (op is "tasks" or "resolve" or "history" or "detail" or "file" or "photo" or "reanalyze" or "preview-page")
             return await ExecuteCoreAsync(op);
-        if (op == "publish" && await Papers.AsNoTracking()
+        if (op == "publish")
+        {
+            // The idempotent early return must keep the same subject-in-scope check as the
+            // locked path in SelectionAsync.
+            if (!scope.Subjects.Contains(Body.Subject)) return Forbidden();
+            if (await Papers.AsNoTracking()
                 .AnyAsync(x => x.Id == Body.Id && x.Owner == scope.Owner, ct))
-            return Ok(new { Body.Id });
+                return Ok(new { Body.Id });
+        }
 
         // External reads and the renderer scan run before the transaction, advisory lock and
         // pooled connection are taken; the locked section still re-checks every stored version.

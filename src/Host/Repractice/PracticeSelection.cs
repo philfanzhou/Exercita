@@ -23,9 +23,9 @@ public sealed partial class PracticeApi
     private async Task<IResult> SelectionAsync(string op)
     {
         var input = Body;
+        if (op is not ("book" or "add") && !scope.Subjects.Contains(input.Subject)) return Forbidden();
         if (op == "publish" && await Papers.AnyAsync(x => x.Id == input.Id && x.Owner == scope.Owner, token))
             return Ok(new { input.Id });
-        if (op is not ("book" or "add") && !scope.Subjects.Contains(input.Subject)) return Forbidden();
         // Layout edits can only retain/reorder IDs already present in the versioned list.
         // Recheck eligibility at preview and publication instead of resolving all images on every keystroke.
         if (op == "save")

@@ -38,7 +38,14 @@ and cleanup for one homework across processes. A retry renews its reservation
 before promotion; replacement requires an unexpired reservation for each new
 image and returns `HOMEWORK_UPLOAD_EXPIRED` otherwise. Workers reload candidates
 after acquiring the lock, so a second worker cannot act on already consumed rows.
-The lock is held through storage deletion and the cleanup transaction commit.
+Nullable `claim_id` (UUID) and `lease_until` (TIMESTAMPTZ) mark the worker that
+currently owns the physical deletion: a non-null `claim_id` is an exact,
+round-trippable in-flight state, and its lease lets another worker reclaim a row
+after a crash. Upload registration refuses (`HOMEWORK_CONFLICT`) while a claim is
+in flight for one of its paths, and attachment replacement never accepts a
+claimed path even if a fresh reservation row exists. The outbound Student delete
+runs without the transaction or lock; the claim is committed before the call and
+released with an uncancelled save when the call fails or is cancelled.
 
 `homework.deleted_at` defaults to NULL; `assignment_version` defaults to zero.
 The former hides deleted tasks while retaining their historical row and logs.
@@ -48,7 +55,7 @@ row, attachment changes, student submissions and cleanup inserts together.
 
 ## Generated worksheet
 
-The companion `homework_worksheet` table uses the worksheet UUID as its primary key and eventual normal homework ID. It records the teacher, student, subject, preview title, ordered distinct question IDs, byte length, expiry and publication hash. The service derives the private object key from the worksheet UUID. A zero byte length marks an incomplete upload. The hash allows a retried publication with the same assignment fields to return the same assignment. Generated PDFs are exposed in the attachment read model as `kind: worksheet`. They are backed by private SeaweedFS objects.
+The companion `homework_worksheet` table uses the worksheet UUID as its primary key and eventual normal homework ID. It records the teacher, student, subject, preview title, ordered distinct question IDs, byte length, expiry and publication hash. The service derives the private object key from the worksheet UUID. A zero byte length marks an incomplete upload. The hash allows a retried publication with the same assignment fields to return the same assignment. Generated PDFs are exposed in the attachment read model as `kind: worksheet`. They are backed by private SeaweedFS objects. Cleanup holds the assignment lock while re-verifying the expiry/publication predicate and deleting the object, so a publication that commits after the expiry boundary cannot lose its object.
 
 ## Upgrade and rollout
 

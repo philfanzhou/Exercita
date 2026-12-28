@@ -50,14 +50,7 @@ public class WorksheetDownloadTests
     [Fact]
     public async Task MatchingEtagReturnsNotModifiedWithoutReadingStorage()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Worksheets:Storage:Endpoint"] = "http://127.0.0.1:1",
-            ["Worksheets:Storage:Bucket"] = "fixture",
-            ["Worksheets:Storage:AccessKey"] = Guid.NewGuid().ToString("N"),
-            ["Worksheets:Storage:SecretKey"] = Guid.NewGuid().ToString("N")
-        }).Build();
-        using var files = new WorksheetFiles(config);
+        using var files = new WorksheetFiles(FixtureConfig());
         var etag = WorksheetFiles.EntityTag(Guid.NewGuid(), 6);
         var http = new DefaultHttpContext();
         http.Request.Headers.IfNoneMatch = etag.ToString();
@@ -66,8 +59,43 @@ public class WorksheetDownloadTests
         await files.Download("sheet", "worksheet.pdf", etag).ExecuteAsync(http);
         Assert.Equal(StatusCodes.Status304NotModified, http.Response.StatusCode);
         Assert.Equal(etag.ToString(), http.Response.Headers.ETag.ToString());
+        Assert.Equal("private, max-age=0, must-revalidate", http.Response.Headers.CacheControl.ToString());
         Assert.Equal(0, output.Length);
     }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("weak")]
+    [InlineData("star")]
+    public async Task IfNoneMatchListWeakAndStarReturnNotModifiedWithoutReadingStorage(string kind)
+    {
+        using var files = new WorksheetFiles(FixtureConfig());
+        var etag = WorksheetFiles.EntityTag(Guid.NewGuid(), 6);
+        var header = kind switch
+        {
+            "list" => $"\"other\", {etag}",
+            "weak" => $"W/{etag}",
+            _ => "*"
+        };
+        var http = new DefaultHttpContext();
+        http.Request.Headers.IfNoneMatch = header;
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await files.Download("sheet", "worksheet.pdf", etag).ExecuteAsync(http);
+        Assert.Equal(StatusCodes.Status304NotModified, http.Response.StatusCode);
+        Assert.Equal(etag.ToString(), http.Response.Headers.ETag.ToString());
+        Assert.Equal("private, max-age=0, must-revalidate", http.Response.Headers.CacheControl.ToString());
+        Assert.Equal(0, output.Length);
+    }
+
+    private static IConfiguration FixtureConfig() => new ConfigurationBuilder().AddInMemoryCollection(
+        new Dictionary<string, string?>
+        {
+            ["Worksheets:Storage:Endpoint"] = "http://127.0.0.1:1",
+            ["Worksheets:Storage:Bucket"] = "fixture",
+            ["Worksheets:Storage:AccessKey"] = Guid.NewGuid().ToString("N"),
+            ["Worksheets:Storage:SecretKey"] = Guid.NewGuid().ToString("N")
+        }).Build();
 
     [Fact]
     public async Task StaleEtagReturnsObjectWithCurrentValidatorAndCachePolicy()

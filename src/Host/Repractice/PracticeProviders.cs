@@ -11,6 +11,10 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
     public bool LayoutEnabled => config["Repractice:CatalogLayoutKey"] is { Length: >= 32 } key &&
         !string.IsNullOrWhiteSpace(key) && key != config["Repractice:CatalogKey"];
 
+    /// <summary>Deadline for streaming one practice photo from Student to the client.</summary>
+    public TimeSpan PhotoCopyTimeout => config.GetValue<double?>("Repractice:PhotoCopyTimeoutSeconds")
+        is { } seconds && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+
     private string Required(string key) => config["Repractice:" + key] is { Length: > 0 } value
         ? value : throw new InvalidOperationException($"Missing Repractice:{key}");
 

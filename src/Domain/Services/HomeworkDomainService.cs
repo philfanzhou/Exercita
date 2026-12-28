@@ -102,7 +102,7 @@ public partial class HomeworkDomainService
         var homework = await _homework.GetByIdAsync(id, cancellationToken);
         if (homework == null) return (null, null);
 
-        var detail = await _details.GetByHomeworkIdAsync(id, cancellationToken);
+        var detail = await _details.GetByHomeworkIdNoTrackingAsync(id, cancellationToken);
         return (homework, detail);
     }
 

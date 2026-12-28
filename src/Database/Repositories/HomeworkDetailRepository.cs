@@ -23,6 +23,14 @@ public class HomeworkDetailRepository : IHomeworkDetailRepository
 
     public async Task<HomeworkDetailModel?> GetByHomeworkIdAsync(Guid homeworkId, CancellationToken cancellationToken = default)
     {
+        var entity = await _dbContext.HomeworkDetails
+            .FirstOrDefaultAsync(d => d.HomeworkId == homeworkId, cancellationToken);
+        return entity?.Adapt<HomeworkDetailModel>();
+    }
+
+    public async Task<HomeworkDetailModel?> GetByHomeworkIdNoTrackingAsync(Guid homeworkId,
+        CancellationToken cancellationToken = default)
+    {
         var entity = await _dbContext.HomeworkDetails.AsNoTracking()
             .FirstOrDefaultAsync(d => d.HomeworkId == homeworkId, cancellationToken);
         return entity?.Adapt<HomeworkDetailModel>();

@@ -467,13 +467,14 @@ public class HomeworkAssignmentTests : IDisposable
     }
 
     [Fact]
-    public async Task InFlightCleanupReservation_IsNotAcceptedAsUploadReservation()
+    public async Task InFlightCleanupClaim_IsNotAcceptedAsUploadReservation_AndRejectsRetryRegistration()
     {
         var homework = NewHomework();
         homework.Id = Guid.NewGuid();
         var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        var claim = Guid.NewGuid();
         _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
-            NextAttemptAt = HomeworkImageCleaner.CleanupReservation });
+            ClaimId = claim, LeaseUntil = DateTimeOffset.UtcNow.AddMinutes(5) });
         await _db.SaveChangesAsync();
         var create = () => Service.CreateHomeworkAsync(homework, null, "Instructions",
             new() { new() { Kind = "image", ImagePath = path } });
@@ -481,13 +482,106 @@ public class HomeworkAssignmentTests : IDisposable
             .Where(e => e.ErrorCode == "HOMEWORK_UPLOAD_EXPIRED");
         _db.ChangeTracker.Clear();
 
-        // Registering the upload again replaces the old reservation and makes the path attachable.
+        // The physical deletion is in flight, so re-registering the same path must be refused
+        // instead of replacing the claim and letting the object be attached before deletion.
+        var register = () => Service.RegisterAssignmentUploadsAsync(homework.Id, _student, _teacher, new() { path });
+        await register.Should().ThrowAsync<HomeworkValidationException>()
+            .Where(e => e.ErrorCode == "HOMEWORK_CONFLICT");
+        _db.ChangeTracker.Clear();
+        var held = await _db.HomeworkImageCleanup.SingleAsync();
+        held.ClaimId.Should().Be(claim);
+        held.NextAttemptAt.Should().BeNull();
+
+        // Once the worker releases the claim, a retry replaces the pending row and becomes attachable.
+        held.ClaimId = null;
+        held.LeaseUntil = null;
+        held.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(1);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
         await Service.RegisterAssignmentUploadsAsync(homework.Id, _student, _teacher, new() { path });
         _db.ChangeTracker.Clear();
         (await _db.HomeworkImageCleanup.SingleAsync()).NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
         await Service.CreateHomeworkAsync(homework, null, "Instructions",
             new() { new() { Kind = "image", ImagePath = path } });
         (await _db.HomeworkAttachments.CountAsync()).Should().Be(1);
+        (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CleanupClaimOnOnePath_RejectsFreshReservationForTheSamePath()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
+            ClaimId = Guid.NewGuid(), LeaseUntil = DateTimeOffset.UtcNow.AddMinutes(5) });
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
+            NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(30) });
+        await _db.SaveChangesAsync();
+        var create = () => Service.CreateHomeworkAsync(homework, null, "Instructions",
+            new() { new() { Kind = "image", ImagePath = path } });
+        await create.Should().ThrowAsync<HomeworkValidationException>()
+            .Where(e => e.ErrorCode == "HOMEWORK_UPLOAD_EXPIRED");
+        (await _db.HomeworkAttachments.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CleanupFailure_ReleasesClaimAndSchedulesRetry()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        var row = new HomeworkImageCleanupEntity { HomeworkId = homework.Id, StudentId = _student, ImagePath = path };
+        _db.HomeworkImageCleanup.Add(row);
+        await _db.SaveChangesAsync();
+        _handler.Fail = true;
+        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") },
+            NullLogger<HomeworkImageCleaner>.Instance);
+        (await cleaner.CleanAsync()).Should().BeFalse();
+        _db.ChangeTracker.Clear();
+        var released = await _db.HomeworkImageCleanup.SingleAsync();
+        released.ClaimId.Should().BeNull();
+        released.LeaseUntil.Should().BeNull();
+        released.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task CleanupCancellation_ReleasesClaimWithUncancelledToken()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path });
+        await _db.SaveChangesAsync();
+        var gate = new BlockingHandler();
+        await using var cleanDb = new HomeworkDbContext(_options);
+        var cleaner = new HomeworkImageCleaner(cleanDb,
+            new HttpClient(gate) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+        using var cancellation = new CancellationTokenSource();
+        var clean = cleaner.CleanAsync(null, cancellation.Token);
+        await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => clean.WaitAsync(TimeSpan.FromSeconds(5)));
+        await using var verify = new HomeworkDbContext(_options);
+        var released = await verify.HomeworkImageCleanup.SingleAsync();
+        released.ClaimId.Should().BeNull();
+        released.LeaseUntil.Should().BeNull();
+        released.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task ExpiredCleanupLease_IsReclaimedAndDeleted()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
+            ClaimId = Guid.NewGuid(), LeaseUntil = DateTimeOffset.UtcNow.AddMinutes(-1) });
+        await _db.SaveChangesAsync();
+        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") },
+            NullLogger<HomeworkImageCleaner>.Instance);
+        (await cleaner.CleanAsync()).Should().BeTrue();
+        _handler.Paths.Should().ContainSingle();
         (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(0);
     }
 

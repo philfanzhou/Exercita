@@ -11,34 +11,36 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
 {
     private const int MaxCleanupBatchSize = 100;
     private const int RetryDelayMinutes = 1;
-
-    /// <summary>
-    /// Marks rows whose physical deletion is in flight. Cleanup rows never count as upload
-    /// reservations, so attachment writes ignore this marker.
-    /// </summary>
-    public static DateTimeOffset CleanupReservation => DateTimeOffset.MaxValue;
+    private const int ClaimLeaseMinutes = 5;
 
     public async Task<bool> CleanAsync(Guid? homeworkId = null, CancellationToken cancellationToken = default)
     {
         var query = db.HomeworkImageCleanup.AsQueryable();
         if (homeworkId.HasValue) query = query.Where(item => item.HomeworkId == homeworkId);
         var now = DateTimeOffset.UtcNow;
-        var pending = await query.AsNoTracking().Where(item => item.NextAttemptAt == null || item.NextAttemptAt <= now)
+        // A row is eligible when it is pending and due, or when its cleanup claim lease expired.
+        var pending = await query.AsNoTracking()
+            .Where(item => (item.ClaimId == null && (item.NextAttemptAt == null || item.NextAttemptAt <= now))
+                || (item.ClaimId != null && item.LeaseUntil != null && item.LeaseUntil <= now))
             .OrderBy(item => item.CreatedAt).Take(MaxCleanupBatchSize).ToListAsync(cancellationToken);
 
         foreach (var candidate in pending.GroupBy(item => new { item.HomeworkId, item.StudentId }))
         {
             var ids = candidate.Select(item => item.Id).ToList();
+            var claim = Guid.NewGuid();
             var reservedIds = new List<Guid>();
             var reservedPaths = new List<string>();
 
-            // Phase 1: reserve the decision under the assignment lock and commit it before the
-            // outbound Student call so no transaction or pooled connection spans the HTTP request.
+            // Phase 1: claim the cleanup decision under the assignment lock with an exact claim id
+            // and a reclaimable lease, then commit before the outbound Student call so no
+            // transaction or pooled connection spans the HTTP request.
             try
             {
                 await db.LockAssignmentAsync(candidate.Key.HomeworkId, cancellationToken);
                 var group = await query.Where(item => ids.Contains(item.Id)
-                    && (item.NextAttemptAt == null || item.NextAttemptAt <= now)).ToListAsync(cancellationToken);
+                    && ((item.ClaimId == null && (item.NextAttemptAt == null || item.NextAttemptAt <= now))
+                        || (item.ClaimId != null && item.LeaseUntil != null && item.LeaseUntil <= now)))
+                    .ToListAsync(cancellationToken);
                 if (group.Count == 0) { await db.SaveChangesAsync(cancellationToken); continue; }
                 var paths = group.Select(item => item.ImagePath).Distinct().ToList();
                 var referenced = await db.HomeworkAttachments.Where(a => paths.Contains(a.ImagePath!))
@@ -47,7 +49,11 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
                 // A retained reference supersedes this cleanup request; a future removal queues a new one.
                 db.HomeworkImageCleanup.RemoveRange(group.Except(removable));
                 if (removable.Count == 0) { await db.SaveChangesAsync(cancellationToken); continue; }
-                foreach (var item in removable) item.NextAttemptAt = CleanupReservation;
+                foreach (var item in removable)
+                {
+                    item.ClaimId = claim;
+                    item.LeaseUntil = now.AddMinutes(ClaimLeaseMinutes);
+                }
                 reservedIds = removable.Select(item => item.Id).ToList();
                 reservedPaths = removable.Select(item => item.ImagePath).Distinct().ToList();
                 await db.SaveChangesAsync(cancellationToken);
@@ -77,14 +83,14 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, CancellationToken.None);
+                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, claim, CancellationToken.None);
                 throw;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // Keep the durable records; a later worker pass retries all paths idempotently.
                 logger.LogWarning(ex, "Assignment image cleanup deferred for homework {HomeworkId}", candidate.Key.HomeworkId);
-                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, cancellationToken);
+                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, claim, CancellationToken.None);
                 continue;
             }
 
@@ -92,7 +98,8 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
             try
             {
                 await db.LockAssignmentAsync(candidate.Key.HomeworkId, cancellationToken);
-                var current = await query.Where(item => reservedIds.Contains(item.Id)).ToListAsync(cancellationToken);
+                var current = await query.Where(item => reservedIds.Contains(item.Id) && item.ClaimId == claim)
+                    .ToListAsync(cancellationToken);
                 var currentPaths = current.Select(item => item.ImagePath).Distinct().ToList();
                 if (currentPaths.Count > 0)
                 {
@@ -111,31 +118,35 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 await AbortAsync();
-                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, CancellationToken.None);
+                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, claim, CancellationToken.None);
                 throw;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 await AbortAsync();
                 logger.LogWarning(ex, "Assignment image cleanup deferred for homework {HomeworkId}", candidate.Key.HomeworkId);
-                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, cancellationToken);
+                await ReleaseReservationAsync(candidate.Key.HomeworkId, reservedIds, claim, CancellationToken.None);
             }
         }
 
         return !await query.AnyAsync(cancellationToken);
     }
 
-    private async Task ReleaseReservationAsync(Guid homeworkId, List<Guid> ids, CancellationToken cancellationToken)
+    private async Task ReleaseReservationAsync(Guid homeworkId, List<Guid> ids, Guid claim,
+        CancellationToken cancellationToken)
     {
         if (ids.Count == 0) return;
         try
         {
             await db.LockAssignmentAsync(homeworkId, cancellationToken);
-            var rows = await db.HomeworkImageCleanup.Where(item => ids.Contains(item.Id))
+            var rows = await db.HomeworkImageCleanup.Where(item => ids.Contains(item.Id) && item.ClaimId == claim)
                 .ToListAsync(cancellationToken);
             foreach (var item in rows)
-                if (item.NextAttemptAt == CleanupReservation)
-                    item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(RetryDelayMinutes);
+            {
+                item.ClaimId = null;
+                item.LeaseUntil = null;
+                item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(RetryDelayMinutes);
+            }
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

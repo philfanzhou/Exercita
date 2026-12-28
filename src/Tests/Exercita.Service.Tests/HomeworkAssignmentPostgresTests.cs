@@ -295,6 +295,200 @@ public sealed class HomeworkAssignmentPostgresTests
         });
     }
 
+    [PostgresFact]
+    public async Task CleanupFailureReleasesClaimAndSchedulesRetry()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var cleaning = new HomeworkDbContext(options);
+            var homework = await SeedAsync(cleaning);
+            cleaning.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = homework.StudentId,
+                ImagePath = $"uploads/homework_assignments/{homework.Id:D}/{homework.StudentId}/{Guid.NewGuid():N}.jpg" });
+            await cleaning.SaveChangesAsync();
+            var cleaner = new HomeworkImageCleaner(cleaning,
+                new HttpClient(new FailingHandler()) { BaseAddress = new Uri("http://student/") },
+                NullLogger<HomeworkImageCleaner>.Instance);
+            (await cleaner.CleanAsync()).Should().BeFalse();
+            await using var verify = new HomeworkDbContext(options);
+            var released = await verify.HomeworkImageCleanup.SingleAsync();
+            released.ClaimId.Should().BeNull();
+            released.LeaseUntil.Should().BeNull();
+            released.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+        });
+    }
+
+    [PostgresFact]
+    public async Task CleanupCancellationRoundTripsClaimAndReleasesReservation()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var cleaning = new HomeworkDbContext(options);
+            var homework = await SeedAsync(cleaning);
+            cleaning.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = homework.StudentId,
+                ImagePath = $"uploads/homework_assignments/{homework.Id:D}/{homework.StudentId}/{Guid.NewGuid():N}.jpg" });
+            await cleaning.SaveChangesAsync();
+            var gate = new CleanupGate();
+            var cleaner = new HomeworkImageCleaner(cleaning,
+                new HttpClient(gate) { BaseAddress = new Uri("http://student/") },
+                NullLogger<HomeworkImageCleaner>.Instance);
+            using var cancellation = new CancellationTokenSource();
+            var clean = cleaner.CleanAsync(null, cancellation.Token);
+            await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await using var during = new HomeworkDbContext(options);
+            var claimed = await during.HomeworkImageCleanup.SingleAsync();
+            claimed.ClaimId.Should().NotBeNull();
+            claimed.LeaseUntil.Should().BeAfter(DateTimeOffset.UtcNow);
+            cancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => clean.WaitAsync(TimeSpan.FromSeconds(5)));
+            await using var verify = new HomeworkDbContext(options);
+            var released = await verify.HomeworkImageCleanup.SingleAsync();
+            released.ClaimId.Should().BeNull();
+            released.LeaseUntil.Should().BeNull();
+            released.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+        });
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentWriteBetweenReadAndUpdate_RaisesHomeworkConflict()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var reader = new HomeworkDbContext(options);
+            var homework = await SeedAsync(reader);
+            reader.ChangeTracker.Clear();
+            var teacher = homework.TeacherId!.Value;
+            await using var concurrent = new HomeworkDbContext(options);
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var service = new HomeworkDomainService(
+                new PausingHomeworkRepository(new HomeworkRepository(reader), paused, release),
+                new HomeworkDetailRepository(reader), new HomeworkProcessLogRepository(reader),
+                new HomeworkDailySubmissionRepository(reader), new UnitOfWork(reader),
+                NullLogger<HomeworkDomainService>.Instance);
+            var stale = service.UpdateAssignmentAsync(homework.Id, new() { ActorId = teacher, Title = "Stale" });
+            await paused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            (await Service(concurrent).UpdateAssignmentAsync(homework.Id,
+                new() { ActorId = teacher, Title = "Concurrent" })).Should().BeTrue();
+            release.TrySetResult();
+            var edit = () => stale.WaitAsync(TimeSpan.FromSeconds(5));
+            await edit.Should().ThrowAsync<HomeworkValidationException>()
+                .Where(e => e.ErrorCode == "HOMEWORK_CONFLICT");
+            await using var verify = new HomeworkDbContext(options);
+            (await verify.Homeworks.SingleAsync()).Title.Should().Be("Concurrent");
+        });
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentFirstDailySubmits_AreSerializedPerHomeworkStudentAndDate()
+    {
+        await WithDatabase(async options =>
+        {
+            await using var setup = new HomeworkDbContext(options);
+            var homework = await SeedAsync(setup, "PeriodicCheckIn");
+            var studentId = Guid.Parse(homework.StudentId);
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var firstPaths = new List<string>
+                { $"uploads/homework/{homework.Id:D}/{studentId:D}/{Guid.NewGuid():N}.jpg" };
+            var secondPaths = new List<string>
+                { $"uploads/homework/{homework.Id:D}/{studentId:D}/{Guid.NewGuid():N}.jpg" };
+            await using var firstDb = new HomeworkDbContext(options);
+            await using var secondDb = new HomeworkDbContext(options);
+            var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstService = new HomeworkDomainService(new HomeworkRepository(firstDb),
+                new HomeworkDetailRepository(firstDb), new HomeworkProcessLogRepository(firstDb),
+                new HomeworkDailySubmissionRepository(firstDb), new GatedDailyUnitOfWork(firstDb, locked, release),
+                NullLogger<HomeworkDomainService>.Instance);
+            var secondService = new HomeworkDomainService(new HomeworkRepository(secondDb),
+                new HomeworkDetailRepository(secondDb), new HomeworkProcessLogRepository(secondDb),
+                new HomeworkDailySubmissionRepository(secondDb), new UnitOfWork(secondDb),
+                NullLogger<HomeworkDomainService>.Instance);
+            var first = firstService.DailySubmitAsync(homework.Id, studentId, today, firstPaths, 0);
+            await locked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var second = secondService.DailySubmitAsync(homework.Id, studentId, today, secondPaths, 0);
+            await WaitForAdvisoryLockWaitAsync(options);
+            release.TrySetResult();
+            var firstSaved = await first.WaitAsync(TimeSpan.FromSeconds(5));
+            var secondSaved = await second.WaitAsync(TimeSpan.FromSeconds(5));
+            firstSaved.Id.Should().Be(secondSaved.Id);
+            await using var verify = new HomeworkDbContext(options);
+            var rows = await verify.HomeworkDailySubmissions.ToListAsync();
+            rows.Should().ContainSingle();
+            rows[0].ImagePaths.Should().Equal(secondPaths);
+        });
+    }
+
+    private static async Task WaitForAdvisoryLockWaitAsync(DbContextOptions<HomeworkDbContext> options)
+    {
+        await using var context = new HomeworkDbContext(options);
+        var connectionString = context.Database.GetConnectionString();
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*)::int FROM pg_locks WHERE NOT granted AND locktype = 'advisory' " +
+                "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())", connection);
+            if (Convert.ToInt32(await command.ExecuteScalarAsync()) > 0) return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("Daily submission did not wait on the daily advisory lock.");
+    }
+
+    private sealed class PausingHomeworkRepository(IHomeworkRepository inner, TaskCompletionSource paused,
+        TaskCompletionSource release) : IHomeworkRepository
+    {
+        public Task AddAsync(HomeworkModel entity, CancellationToken cancellationToken = default) =>
+            inner.AddAsync(entity, cancellationToken);
+
+        public async Task<HomeworkModel?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+        {
+            var model = await inner.GetByIdAsync(id, cancellationToken);
+            paused.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            return model;
+        }
+
+        public Task<bool> UpdateAsync(HomeworkModel model, CancellationToken cancellationToken = default) =>
+            inner.UpdateAsync(model, cancellationToken);
+
+        public Task<(List<HomeworkModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetListAsync(
+            string studentId, int subject, int status, int page, int size, HomeworkDateRange range,
+            CancellationToken cancellationToken = default) =>
+            inner.GetListAsync(studentId, subject, status, page, size, range, cancellationToken);
+
+        public Task<List<HomeworkModel>> GetSiblingsByBatchAsync(HomeworkModel homework,
+            CancellationToken cancellationToken = default) =>
+            inner.GetSiblingsByBatchAsync(homework, cancellationToken);
+
+        public Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)>
+            GetStudentTasksAsync(string studentId, int subject, int status, string? homeworkType, int page, int size,
+                CancellationToken cancellationToken = default) =>
+            inner.GetStudentTasksAsync(studentId, subject, status, homeworkType, page, size, cancellationToken);
+    }
+
+    private sealed class GatedDailyUnitOfWork(HomeworkDbContext db, TaskCompletionSource locked,
+        TaskCompletionSource release) : IUnitOfWork
+    {
+        public async Task LockDailySubmissionAsync(Guid homeworkId, Guid studentId, DateOnly subDate,
+            CancellationToken cancellationToken = default)
+        {
+            await new UnitOfWork(db).LockDailySubmissionAsync(homeworkId, studentId, subDate, cancellationToken);
+            locked.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+            new UnitOfWork(db).SaveChangesAsync(cancellationToken);
+    }
+
+    private sealed class FailingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+    }
+
     private sealed class CleanupGate : HttpMessageHandler
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

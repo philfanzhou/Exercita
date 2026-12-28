@@ -49,7 +49,8 @@ public sealed partial class PracticeApi
             if (!paper.Pages.TryGetValue(input.Page, out var page)) return Results.NotFound();
             var photoTag = new EntityTagHeaderValue($"\"{page.Digest}\"");
             if (IsNotModified(photoTag)) return NotModified(photoTag);
-            return new PhotoStreamResult(await providers.OpenPhotoAsync(paper, page.Part, token), photoTag);
+            return new PhotoStreamResult(await providers.OpenPhotoAsync(paper, page.Part, token), photoTag,
+                providers.PhotoCopyTimeout);
         }
         if (op == "confirm" && paper.State == Completed) return Ok(Summary(doc, paper));
         CheckVersion(doc, input.Version);
@@ -165,21 +166,38 @@ public sealed partial class PracticeApi
         return Results.StatusCode(StatusCodes.Status304NotModified);
     }
 
-    private sealed class PhotoStreamResult(HttpResponseMessage response, EntityTagHeaderValue entityTag) : IResult
+    private sealed class PhotoStreamResult(HttpResponseMessage response, EntityTagHeaderValue entityTag,
+        TimeSpan timeout) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
             using (response)
             {
                 response.EnsureSuccessStatusCode();
+                var length = response.Content.Headers.ContentLength;
+                if (length > MaxPhotoBytes)
+                    throw new InvalidDataException("Practice photo exceeds the size limit.");
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                deadline.CancelAfter(timeout);
+                var ct = deadline.Token;
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = "image/jpeg";
                 context.Response.Headers.ETag = entityTag.ToString();
                 context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
-                if (response.Content.Headers.ContentLength is { } length && length >= 0)
-                    context.Response.ContentLength = length;
-                await using var stream = await response.Content.ReadAsStreamAsync(context.RequestAborted);
-                await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+                if (length is { } known && known >= 0)
+                    context.Response.ContentLength = known;
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                var buffer = new byte[64 * 1024];
+                long copied = 0;
+                while (true)
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(), ct);
+                    if (read == 0) break;
+                    copied += read;
+                    if (copied > MaxPhotoBytes)
+                        throw new InvalidDataException("Practice photo exceeds the size limit.");
+                    await context.Response.Body.WriteAsync(buffer.AsMemory(0, read), ct);
+                }
             }
         }
     }

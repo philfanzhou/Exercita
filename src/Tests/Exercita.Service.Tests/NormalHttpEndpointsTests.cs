@@ -192,7 +192,7 @@ public class NormalHttpEndpointsTests
             HomeworkType = HomeworkTypeConstants.PeriodicCheckIn,
             AssignmentInstructions = "每天上传练习照片",
         });
-        _mockDetailRepo.Setup(repository => repository.GetByHomeworkIdAsync(id))
+        _mockDetailRepo.Setup(repository => repository.GetByHomeworkIdNoTrackingAsync(id))
             .ReturnsAsync((HomeworkDetailModel?)null);
 
         var result = await InvokeGetAsync(id, "s1", _domainService);
@@ -263,7 +263,7 @@ public class NormalHttpEndpointsTests
             StudentId = "s1",
             HomeworkType = HomeworkTypeConstants.Normal,
         });
-        _mockDetailRepo.Setup(repository => repository.GetByHomeworkIdAsync(id)).ReturnsAsync(new HomeworkDetailModel
+        _mockDetailRepo.Setup(repository => repository.GetByHomeworkIdNoTrackingAsync(id)).ReturnsAsync(new HomeworkDetailModel
         {
             HomeworkId = id,
             Score = 88,

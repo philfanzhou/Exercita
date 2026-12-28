@@ -37,7 +37,7 @@ public partial class HomeworkDomainService
         if (homework.Status is not ((int)HomeworkStatus.Submitted) and not ((int)HomeworkStatus.Reviewed))
             throw new HomeworkValidationException("HOMEWORK_INVALID_STATUS", "只有已提交作业可以添加批注");
 
-        var detail = await _details.GetByHomeworkIdAsync(homeworkId, cancellationToken)
+        var detail = await _details.GetByHomeworkIdNoTrackingAsync(homeworkId, cancellationToken)
             ?? throw DetailNotFoundError();
         var normalizedSource = sourceImagePath.Trim();
         if (!detail.ImagePaths.Contains(normalizedSource, StringComparer.Ordinal))

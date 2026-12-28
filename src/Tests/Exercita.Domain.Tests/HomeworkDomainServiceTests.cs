@@ -232,7 +232,7 @@ public class HomeworkDomainServiceTests
         var detail = new HomeworkDetailModel { HomeworkId = homeworkId };
 
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
-        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync(detail);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdNoTrackingAsync(homeworkId)).ReturnsAsync(detail);
 
         var result = await _service.GetHomeworkAsync(homeworkId);
 

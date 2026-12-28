@@ -174,7 +174,7 @@ public class HomeworkAnnotationDomainServiceTests
             HomeworkType = HomeworkTypeConstants.Normal,
             Status = (int)status
         });
-        _details.Setup(x => x.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync(new HomeworkDetailModel
+        _details.Setup(x => x.GetByHomeworkIdNoTrackingAsync(homeworkId)).ReturnsAsync(new HomeworkDetailModel
         {
             Id = Guid.NewGuid(),
             HomeworkId = homeworkId,

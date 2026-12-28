@@ -132,7 +132,9 @@ their reservations in the same transaction as the assignment save. Failed or
 interrupted saves leave a one-hour grace period before cleanup, including images
 never attached to a homework row. Upload registration, reference changes and
 cleanup are serialized for each homework; expired uploads cannot be attached
-after cleanup (`HOMEWORK_UPLOAD_EXPIRED`) and must be uploaded again. No browser endpoint exposes this registration. Retained
+after cleanup (`HOMEWORK_UPLOAD_EXPIRED`) and must be uploaded again. Upload registration
+returns `HOMEWORK_CONFLICT` while a cleanup deletion is in flight for one of its paths.
+No browser endpoint exposes this registration. Retained
 paths must already belong to that assignment. The internal create/update API
 accepts `attachments: [{kind: "image", imagePath: "..."}, {kind: "link", url: "..."}]`.
 At most 9 images and 10 links are accepted. Image paths must exactly match

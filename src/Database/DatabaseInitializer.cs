@@ -69,6 +69,8 @@ public static class DatabaseInitializer
 
         await context.Database.ExecuteSqlRawAsync(HomeworkAttachmentSchema.AttachmentsSql);
         await context.Database.ExecuteSqlRawAsync(HomeworkAttachmentSchema.CleanupSql);
+        await EnsureColumnAsync(context, logger, "homework_image_cleanup", "claim_id", "UUID NULL");
+        await EnsureColumnAsync(context, logger, "homework_image_cleanup", "lease_until", "TIMESTAMPTZ NULL");
         await context.Database.ExecuteSqlRawAsync(WorksheetSchema.Sql);
         await context.Database.ExecuteSqlRawAsync(Entities.PracticeDocument.Schema);
         await BackfillNormalGradingAsync(context, logger);

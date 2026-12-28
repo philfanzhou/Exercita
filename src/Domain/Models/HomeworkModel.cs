@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Exercita.Domain.Models;
 
 public class HomeworkModel
@@ -43,6 +45,18 @@ public class HomeworkModel
     /// Null for every other homework type and for rows created before this column existed.
     /// </summary>
     public Guid? OperationId { get; set; }
+
+    /// <summary>Persisted <see cref="UpdatedAt"/> when this model was read; used as the EF original value.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? OriginalUpdatedAt { get; set; }
+
+    /// <summary>Persisted <see cref="AssignmentVersion"/> when this model was read; used as the EF original value.</summary>
+    [JsonIgnore]
+    public int OriginalAssignmentVersion { get; set; }
+
+    /// <summary>True when a repository read captured the persisted concurrency tokens.</summary>
+    [JsonIgnore]
+    public bool HasConcurrencySnapshot { get; set; }
 }
 
 public class HomeworkDetailModel

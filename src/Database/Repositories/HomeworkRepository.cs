@@ -25,13 +25,26 @@ public class HomeworkRepository : IHomeworkRepository
     {
         var entity = await _dbContext.Homeworks.AsNoTracking()
             .FirstOrDefaultAsync(h => h.Id == id, cancellationToken);
-        return entity is { DeletedAt: null } ? entity.Adapt<HomeworkModel>() : null;
+        if (entity is not { DeletedAt: null }) return null;
+        var model = entity.Adapt<HomeworkModel>();
+        // A no-tracking read must still carry the concurrency tokens the caller read, so
+        // UpdateAsync can use them as EF original values and reject a concurrent write.
+        model.OriginalUpdatedAt = entity.UpdatedAt;
+        model.OriginalAssignmentVersion = entity.AssignmentVersion;
+        model.HasConcurrencySnapshot = true;
+        return model;
     }
 
     public async Task<bool> UpdateAsync(HomeworkModel model, CancellationToken cancellationToken = default)
     {
         var entity = await _dbContext.Homeworks.FindAsync([model.Id], cancellationToken);
         if (entity == null) return false;
+        if (model.HasConcurrencySnapshot)
+        {
+            var entry = _dbContext.Entry(entity);
+            entry.Property(e => e.AssignmentVersion).OriginalValue = model.OriginalAssignmentVersion;
+            entry.Property(e => e.UpdatedAt).OriginalValue = model.OriginalUpdatedAt;
+        }
 
         entity.DeletedAt = model.DeletedAt;
         entity.AssignmentVersion = model.AssignmentVersion;
