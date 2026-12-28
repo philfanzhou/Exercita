@@ -8,6 +8,7 @@ public sealed class WorksheetFiles : IDisposable
 {
     private readonly AmazonS3Client client;
     private readonly string bucket;
+    private readonly SemaphoreSlim? downloads;
 
     public WorksheetFiles(IConfiguration config)
     {
@@ -15,6 +16,8 @@ public sealed class WorksheetFiles : IDisposable
         string Required(string key) => storage[key] is { Length: > 0 } value ? value :
             throw new InvalidOperationException("Worksheet storage is not configured.");
         bucket = Required("Bucket");
+        if (config.GetValue<int?>("Oss:DownloadConcurrency") is int limit)
+            downloads = new SemaphoreSlim(limit, limit);
         client = new AmazonS3Client(new BasicAWSCredentials(Required("AccessKey"), Required("SecretKey")),
             new AmazonS3Config { ServiceURL = Required("Endpoint"), ForcePathStyle = true, AuthenticationRegion = storage["Region"] ?? "us-east-1" });
     }
@@ -46,19 +49,28 @@ public sealed class WorksheetFiles : IDisposable
     }
 
     public IResult Download(string key, string? fileName = null) =>
-        new WorksheetDownload(client, bucket, key, fileName);
+        new WorksheetDownload(client, bucket, key, fileName, downloads);
 
-    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName) : IResult
+    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName, SemaphoreSlim? slots) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
             var ct = context.RequestAborted;
-            using var response = await storage.GetObjectAsync(bucketName, objectKey, ct);
-            if (response.ContentLength >= 0) context.Response.ContentLength = response.ContentLength;
-            await Results.Stream(response.ResponseStream, "application/pdf", fileName).ExecuteAsync(context);
+            if (slots != null) await slots.WaitAsync(ct);
+            try
+            {
+                using var response = await storage.GetObjectAsync(bucketName, objectKey, ct);
+                if (response.ContentLength >= 0) context.Response.ContentLength = response.ContentLength;
+                await Results.Stream(response.ResponseStream, "application/pdf", fileName).ExecuteAsync(context);
+            }
+            finally { slots?.Release(); }
         }
     }
 
     public Task DeleteAsync(string key, CancellationToken ct) => client.DeleteObjectAsync(bucket, key, ct);
-    public void Dispose() => client.Dispose();
+    public void Dispose()
+    {
+        downloads?.Dispose();
+        client.Dispose();
+    }
 }

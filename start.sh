@@ -2,6 +2,11 @@
 set -euo pipefail
 
 # Validate the optional per-replica budget before touching a running container.
+if [[ -v Oss__DownloadConcurrency && ! "${Oss__DownloadConcurrency}" =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "Oss__DownloadConcurrency must be an integer from 1 to 9999." >&2
+  exit 2
+fi
+
 pool_args=()
 if [[ -n ${Database__Pool__MaximumSize+x} ]]; then
   if [[ ! $Database__Pool__MaximumSize =~ ^[1-9][0-9]{0,8}$ ]]; then
@@ -48,6 +53,7 @@ docker run -d \
   -e CONSUL_HTTP_ADDR -e CONSUL_TOKEN -e CONSUL_KV_PREFIX \
   -e Worksheets__Storage__Endpoint -e Worksheets__Storage__Bucket -e Worksheets__Storage__Region \
   -e Worksheets__Storage__AccessKey -e Worksheets__Storage__SecretKey -e Worksheets__ImageOrigins \
+  -e Oss__DownloadConcurrency \
   "${pool_args[@]}" \
   -e Database__Name -e ConnectionStrings__Default -e StudentService__Url \
   "${IMAGE_NAME:-exercita:local}"
