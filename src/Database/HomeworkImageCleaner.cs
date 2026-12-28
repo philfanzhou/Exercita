@@ -37,9 +37,12 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
             try
             {
                 await db.LockAssignmentAsync(candidate.Key.HomeworkId, cancellationToken);
+                // The lease starts when this group is claimed, not when the batch was selected: a
+                // long degraded batch would otherwise claim late groups with an already expired lease.
+                var claimNow = DateTimeOffset.UtcNow;
                 var group = await query.Where(item => ids.Contains(item.Id)
-                    && ((item.ClaimId == null && (item.NextAttemptAt == null || item.NextAttemptAt <= now))
-                        || (item.ClaimId != null && item.LeaseUntil != null && item.LeaseUntil <= now)))
+                    && ((item.ClaimId == null && (item.NextAttemptAt == null || item.NextAttemptAt <= claimNow))
+                        || (item.ClaimId != null && item.LeaseUntil != null && item.LeaseUntil <= claimNow)))
                     .ToListAsync(cancellationToken);
                 if (group.Count == 0) { await db.SaveChangesAsync(cancellationToken); continue; }
                 var paths = group.Select(item => item.ImagePath).Distinct().ToList();
@@ -52,7 +55,7 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
                 foreach (var item in removable)
                 {
                     item.ClaimId = claim;
-                    item.LeaseUntil = now.AddMinutes(ClaimLeaseMinutes);
+                    item.LeaseUntil = claimNow.AddMinutes(ClaimLeaseMinutes);
                 }
                 reservedIds = removable.Select(item => item.Id).ToList();
                 reservedPaths = removable.Select(item => item.ImagePath).Distinct().ToList();
