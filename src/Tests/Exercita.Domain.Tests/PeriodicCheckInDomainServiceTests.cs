@@ -72,7 +72,7 @@ public class PeriodicCheckInDomainServiceTests
         var created = new List<HomeworkModel>();
         _mockHomeworkRepo
             .Setup(repository => repository.AddAsync(It.IsAny<HomeworkModel>()))
-            .Callback<HomeworkModel>(created.Add)
+            .Callback<HomeworkModel, CancellationToken>((model, _) => created.Add(model))
             .Returns(Task.CompletedTask);
 
         var result = await _service.CreatePeriodicTaskAsync(
@@ -93,7 +93,7 @@ public class PeriodicCheckInDomainServiceTests
         var created = new List<HomeworkModel>();
         _mockHomeworkRepo
             .Setup(repository => repository.AddAsync(It.IsAny<HomeworkModel>()))
-            .Callback<HomeworkModel>(created.Add)
+            .Callback<HomeworkModel, CancellationToken>((model, _) => created.Add(model))
             .Returns(Task.CompletedTask);
 
         var result = await _service.CreatePeriodicTaskAsync(
@@ -116,7 +116,7 @@ public class PeriodicCheckInDomainServiceTests
         var created = new List<HomeworkModel>();
         _mockHomeworkRepo
             .Setup(repository => repository.AddAsync(It.IsAny<HomeworkModel>()))
-            .Callback<HomeworkModel>(created.Add)
+            .Callback<HomeworkModel, CancellationToken>((model, _) => created.Add(model))
             .Returns(Task.CompletedTask);
 
         await _service.CreatePeriodicTaskAsync(
@@ -280,6 +280,38 @@ public class PeriodicCheckInDomainServiceTests
         result.ImagePaths.Should().ContainInOrder(first, second);
         _mockDailySubRepo.Verify(x => x.UpdateAsync(It.IsAny<HomeworkDailySubmissionModel>()), Times.Once);
         _mockDailySubRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkDailySubmissionModel>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DailySubmitAsync_LocksTheDayBeforeReadingExistingSubmission()
+    {
+        var homeworkId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var today = UserToday();
+        var homework = new HomeworkModel
+        {
+            Id = homeworkId,
+            StudentId = studentId.ToString(),
+            HomeworkType = HomeworkTypeConstants.PeriodicCheckIn,
+            StartDate = today,
+            PeriodDays = 10,
+            Status = (int)HomeworkStatus.Pending
+        };
+        var order = new List<string>();
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
+        _mockUow.Setup(x => x.LockDailySubmissionAsync(homeworkId, studentId, today, It.IsAny<CancellationToken>()))
+            .Callback<Guid, Guid, DateOnly, CancellationToken>((_, _, _, _) => order.Add("lock"))
+            .Returns(Task.CompletedTask);
+        _mockDailySubRepo.Setup(x => x.GetAsync(homeworkId, studentId, today, It.IsAny<CancellationToken>()))
+            .Callback<Guid, Guid, DateOnly, CancellationToken>((_, _, _, _) => order.Add("read"))
+            .ReturnsAsync((HomeworkDailySubmissionModel?)null);
+
+        await _service.DailySubmitAsync(homeworkId, studentId, today,
+            new List<string> { PromotedPath(homeworkId, studentId) }, 0);
+
+        order.Should().Equal("lock", "read");
+        _mockUow.Verify(x => x.LockDailySubmissionAsync(homeworkId, studentId, today,
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -1059,7 +1091,7 @@ public class PeriodicCheckInDomainServiceTests
         var teacherId = Guid.NewGuid();
         var capturedBatchIds = new List<Guid?>();
         _mockHomeworkRepo.Setup(x => x.AddAsync(It.IsAny<HomeworkModel>()))
-            .Callback<HomeworkModel>(m => capturedBatchIds.Add(m.BatchId))
+            .Callback<HomeworkModel, CancellationToken>((model, _) => capturedBatchIds.Add(model.BatchId))
             .Returns(Task.CompletedTask);
 
         var first = await _service.CreatePeriodicTaskAsync(

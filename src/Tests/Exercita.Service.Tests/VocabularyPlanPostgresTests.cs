@@ -10,7 +10,7 @@ namespace Exercita.Service.Tests;
 /// PostgreSQL-backed tests for the VocabularyPlan homework schema and guarantees: column/index
 /// parity between fresh and upgraded databases and retained partial unique indexes.
 /// No test invokes the retired assignment operation. Skipped unless
-/// HOMEWORK_REFERENCE_TEST_CONNECTION points at an owned PostgreSQL 15 instance.
+/// HOMEWORK_REFERENCE_TEST_CONNECTION points at an owned PostgreSQL instance.
 /// </summary>
 public sealed class VocabularyPlanPostgresTests
 {

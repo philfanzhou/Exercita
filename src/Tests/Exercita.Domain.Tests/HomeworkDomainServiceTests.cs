@@ -37,6 +37,48 @@ public class HomeworkDomainServiceTests
     }
 
     [Fact]
+    public async Task HasSubmissionsAsync_WithLoadedDetail_SkipsDetailReloadAndUsesExistsQueries()
+    {
+        var homework = new HomeworkModel
+        {
+            Id = Guid.NewGuid(), StudentId = "student-1", HomeworkType = HomeworkTypeConstants.Normal,
+            Status = (int)HomeworkStatus.Pending
+        };
+        var detail = new HomeworkDetailModel();
+        _mockDailySubRepo.Setup(x => x.ExistsForHomeworkAsync(homework.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _mockLogRepo.Setup(x => x.ExistsWithActionsAsync(homework.Id, It.IsAny<int[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        (await _service.HasSubmissionsAsync(homework, detail)).Should().BeTrue();
+
+        _mockDetailRepo.Verify(x => x.GetByHomeworkIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockDailySubRepo.Verify(x => x.ExistsForHomeworkAsync(homework.Id, It.IsAny<CancellationToken>()), Times.Once);
+        _mockLogRepo.Verify(x => x.ExistsWithActionsAsync(homework.Id,
+            It.Is<int[]>(actions => actions.SequenceEqual(new[]
+                { (int)ProcessAction.Submitted, (int)ProcessAction.Reviewed })),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mockLogRepo.Verify(x => x.GetByHomeworkIdAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task HasSubmissionsAsync_WithSubmittedDetail_ReturnsTrueWithoutExtraQueries()
+    {
+        var homework = new HomeworkModel
+        {
+            Id = Guid.NewGuid(), StudentId = "student-1", HomeworkType = HomeworkTypeConstants.Normal,
+            Status = (int)HomeworkStatus.Pending
+        };
+        var detail = new HomeworkDetailModel { SubmissionComments = "Answer" };
+
+        (await _service.HasSubmissionsAsync(homework, detail)).Should().BeTrue();
+
+        _mockDetailRepo.VerifyNoOtherCalls();
+        _mockDailySubRepo.VerifyNoOtherCalls();
+        _mockLogRepo.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task CreateHomeworkAsync_WithValidData_ShouldCreateHomework()
     {
         var homework = new HomeworkModel
@@ -369,7 +411,7 @@ public class HomeworkDomainServiceTests
         _mockHomeworkRepo.Setup(repository => repository.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
         _mockDetailRepo.Setup(repository => repository.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync(detail);
         _mockLogRepo.Setup(repository => repository.AddAsync(It.IsAny<HomeworkProcessLogModel>()))
-            .Callback<HomeworkProcessLogModel>(log => savedLog = log)
+            .Callback<HomeworkProcessLogModel, CancellationToken>((log, _) => savedLog = log)
             .Returns(Task.CompletedTask);
 
         await _service.ReviewHomeworkAsync(homeworkId, TeacherId.ToString(), "revised", 92m);

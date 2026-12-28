@@ -13,11 +13,14 @@ namespace Exercita.Service.Tests;
 
 public class HomeworkAssignmentTests : IDisposable
 {
-    private readonly HomeworkDbContext _db = new(new DbContextOptionsBuilder<HomeworkDbContext>()
-        .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+    private readonly DbContextOptions<HomeworkDbContext> _options = new DbContextOptionsBuilder<HomeworkDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+    private readonly HomeworkDbContext _db;
     private readonly Guid _teacher = Guid.NewGuid();
     private readonly string _student = Guid.NewGuid().ToString();
     private readonly Handler _handler = new();
+    public HomeworkAssignmentTests() => _db = new HomeworkDbContext(_options);
+
     private HomeworkDomainService Service => new(new HomeworkRepository(_db), new HomeworkDetailRepository(_db),
         new HomeworkProcessLogRepository(_db), new HomeworkDailySubmissionRepository(_db), new UnitOfWork(_db),
         NullLogger<HomeworkDomainService>.Instance, null, new HomeworkAttachmentRepository(_db),
@@ -447,7 +450,7 @@ public class HomeworkAssignmentTests : IDisposable
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
         async Task<int?> Status(Guid teacher)
         {
-            var result = await (Task<Microsoft.AspNetCore.Http.IResult>)endpoint.Invoke(null, new object[] { homework.Id, Service, teacher })!;
+            var result = await (Task<Microsoft.AspNetCore.Http.IResult>)endpoint.Invoke(null, new object[] { homework.Id, Service, teacher, CancellationToken.None })!;
             return ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)result).StatusCode;
         }
         (await Status(_teacher)).Should().Be(409);
@@ -463,7 +466,73 @@ public class HomeworkAssignmentTests : IDisposable
         _handler.Paths.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task InFlightCleanupReservation_IsNotAcceptedAsUploadReservation()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
+            NextAttemptAt = HomeworkImageCleaner.CleanupReservation });
+        await _db.SaveChangesAsync();
+        var create = () => Service.CreateHomeworkAsync(homework, null, "Instructions",
+            new() { new() { Kind = "image", ImagePath = path } });
+        await create.Should().ThrowAsync<HomeworkValidationException>()
+            .Where(e => e.ErrorCode == "HOMEWORK_UPLOAD_EXPIRED");
+        _db.ChangeTracker.Clear();
+
+        // Registering the upload again replaces the old reservation and makes the path attachable.
+        await Service.RegisterAssignmentUploadsAsync(homework.Id, _student, _teacher, new() { path });
+        _db.ChangeTracker.Clear();
+        (await _db.HomeworkImageCleanup.SingleAsync()).NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+        await Service.CreateHomeworkAsync(homework, null, "Instructions",
+            new() { new() { Kind = "image", ImagePath = path } });
+        (await _db.HomeworkAttachments.CountAsync()).Should().Be(1);
+        (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ConcurrentCleanerSkipsRowReservedByInFlightWorker()
+    {
+        var homework = NewHomework();
+        homework.Id = Guid.NewGuid();
+        var path = $"uploads/homework_assignments/{homework.Id:D}/{_student}/{Guid.NewGuid():N}.jpg";
+        _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path });
+        await _db.SaveChangesAsync();
+        var gate = new BlockingHandler();
+        await using var firstDb = new HomeworkDbContext(_options);
+        await using var secondDb = new HomeworkDbContext(_options);
+        HomeworkImageCleaner Cleaner(HomeworkDbContext db) => new(db,
+            new HttpClient(gate) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+
+        var first = Cleaner(firstDb).CleanAsync();
+        await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            // The in-flight reservation is durable, so a concurrent worker leaves the row alone.
+            (await Cleaner(secondDb).CleanAsync()).Should().BeFalse();
+            gate.Calls.Should().Be(1);
+        }
+        finally { gate.Release.TrySetResult(); }
+        (await first.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        gate.Calls.Should().Be(1);
+        (await secondDb.HomeworkImageCleanup.CountAsync()).Should().Be(0);
+    }
+
     public void Dispose() => _db.Dispose();
+    private sealed class BlockingHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
     private sealed class Handler : HttpMessageHandler
     {
         public bool Fail { get; set; }

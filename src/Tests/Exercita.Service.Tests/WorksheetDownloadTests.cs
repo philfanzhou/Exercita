@@ -47,6 +47,62 @@ public class WorksheetDownloadTests
         Assert.Equal("abcdef"u8.ToArray(), verifiedInput);
     }
 
+    [Fact]
+    public async Task MatchingEtagReturnsNotModifiedWithoutReadingStorage()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Worksheets:Storage:Endpoint"] = "http://127.0.0.1:1",
+            ["Worksheets:Storage:Bucket"] = "fixture",
+            ["Worksheets:Storage:AccessKey"] = Guid.NewGuid().ToString("N"),
+            ["Worksheets:Storage:SecretKey"] = Guid.NewGuid().ToString("N")
+        }).Build();
+        using var files = new WorksheetFiles(config);
+        var etag = WorksheetFiles.EntityTag(Guid.NewGuid(), 6);
+        var http = new DefaultHttpContext();
+        http.Request.Headers.IfNoneMatch = etag.ToString();
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await files.Download("sheet", "worksheet.pdf", etag).ExecuteAsync(http);
+        Assert.Equal(StatusCodes.Status304NotModified, http.Response.StatusCode);
+        Assert.Equal(etag.ToString(), http.Response.Headers.ETag.ToString());
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task StaleEtagReturnsObjectWithCurrentValidatorAndCachePolicy()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var server = builder.Build();
+        server.MapGet("/fixture/sheet", async (HttpContext context) =>
+        {
+            context.Response.ContentLength = 6;
+            await context.Response.Body.WriteAsync("abcdef"u8.ToArray(), timeout.Token);
+        });
+        await server.StartAsync(timeout.Token);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Worksheets:Storage:Endpoint"] = server.Urls.Single(),
+            ["Worksheets:Storage:Bucket"] = "fixture",
+            ["Worksheets:Storage:AccessKey"] = Guid.NewGuid().ToString("N"),
+            ["Worksheets:Storage:SecretKey"] = Guid.NewGuid().ToString("N")
+        }).Build();
+        using var files = new WorksheetFiles(config);
+        var etag = WorksheetFiles.EntityTag(Guid.NewGuid(), 6);
+        var http = new DefaultHttpContext { RequestServices = server.Services, RequestAborted = timeout.Token };
+        http.Request.Headers.IfNoneMatch = "\"stale\"";
+        using var output = new MemoryStream();
+        http.Response.Body = output;
+        await files.Download("sheet", "worksheet.pdf", etag).ExecuteAsync(http);
+        Assert.Equal(StatusCodes.Status200OK, http.Response.StatusCode);
+        Assert.Equal(etag.ToString(), http.Response.Headers.ETag.ToString());
+        Assert.Equal("private, max-age=0, must-revalidate", http.Response.Headers.CacheControl.ToString());
+        Assert.Equal("abcdef"u8.ToArray(), output.ToArray());
+    }
+
     private sealed class ObservedStream(TaskCompletionSource firstWrite) : MemoryStream
     {
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)

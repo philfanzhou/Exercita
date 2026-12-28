@@ -6,6 +6,7 @@ using Exercita.Database.Entities;
 using Exercita.Domain.Models;
 using Exercita.Host.Worksheets;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Net.Http.Headers;
 using static Exercita.Domain.Models.Practice;
 using static Exercita.Host.Repractice.PracticeProviders;
 
@@ -59,7 +60,9 @@ public static class PracticeRoutes
     {
         app.MapPost("/internal/repractice/{op}", async (HttpContext http, string op, PracticeApi api, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl = "no-store";
+            // Images and PDFs are validated by ETag; other commands keep their responses uncached.
+            http.Response.Headers.CacheControl = op is "file" or "photo" or "preview-page"
+                ? "private, max-age=0, must-revalidate" : "no-store";
             var key = app.Configuration["Repractice:PortalKey"];
             if (key is not { Length: >= 32 } || !CryptographicOperations.FixedTimeEquals(
                 SHA256.HashData(Encoding.UTF8.GetBytes("Bearer " + key)),
@@ -72,7 +75,7 @@ public static class PracticeRoutes
                     scope.Body.Groups == null || scope.Body.Seen == null || scope.Body.Ids == null || !Guid.TryParse(scope.StudentId, out var student) || student == Guid.Empty ||
                     string.IsNullOrWhiteSpace(scope.ActorId) || scope.Teacher && !Guid.TryParse(scope.ActorId, out _) ||
                     scope.Subjects is not { Length: > 0 and <= 50 } || scope.Subjects.Any(x => x <= 0)) return Results.StatusCode(403);
-                return await api.ExecuteAsync(op, scope with { StudentId = student.ToString() }, ct);
+                return await api.ExecuteAsync(op, scope with { StudentId = student.ToString() }, ct, http);
             }
             catch (PracticeConflict e) { return Results.Conflict(new { message = e.Message }); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "内容已变更，请刷新后重试" }); }
@@ -93,6 +96,12 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
     private Scope scope = null!;
     private Input Body => scope.Body;
     private CancellationToken token;
+    private HttpContext? http;
+    private List<Source>? prefetchedSources;
+    private Dictionary<Guid, Question>? prefetchedCatalog;
+    private List<Source>? prefetchedCancelSources;
+    private Dictionary<Guid, Question>? prefetchedCancelCatalog;
+    private byte[]? prefetchedScan;
     private IQueryable<PracticeDocument> Visible => db.PracticeDocuments.Where(x =>
         x.StudentId == scope.StudentId && scope.Subjects.Contains(x.Subject));
     private IQueryable<PracticeDocument> Lists => Visible.Where(x => x.Kind == "list" && x.Owner == scope.Owner);
@@ -123,13 +132,51 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
         return await PaperAsync(op);
     }
 
-    public async Task<IResult> ExecuteAsync(string op, Scope actor, CancellationToken ct)
+    public async Task<IResult> ExecuteAsync(string op, Scope actor, CancellationToken ct, HttpContext? httpContext = null)
     {
         scope = actor;
         token = ct;
+        http = httpContext;
         pendingLayout = null;
+        prefetchedSources = null;
+        prefetchedCatalog = null;
+        prefetchedCancelSources = null;
+        prefetchedCancelCatalog = null;
+        prefetchedScan = null;
         if (op is "tasks" or "resolve" or "history" or "detail" or "file" or "photo" or "reanalyze" or "preview-page")
             return await ExecuteCoreAsync(op);
+        if (op == "publish" && await Papers.AsNoTracking()
+                .AnyAsync(x => x.Id == Body.Id && x.Owner == scope.Owner, ct))
+            return Ok(new { Body.Id });
+
+        // External reads and the renderer scan run before the transaction, advisory lock and
+        // pooled connection are taken; the locked section still re-checks every stored version.
+        if (op is "book" or "add" or "recommend" or "preview" or "publish")
+        {
+            prefetchedSources = await providers.SourcesAsync(scope.StudentId, scope.Subjects, ct);
+            prefetchedCatalog = await providers.CatalogAsync(prefetchedSources.Select(s => s.Key), ct);
+        }
+        else if (op == "cancel" && Body.ReturnToList)
+        {
+            var pending = await Visible.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == Body.Id && x.Kind == "paper", ct);
+            if (pending != null)
+            {
+                var pendingPaper = pending.Read<Paper>();
+                if (pendingPaper.State == Pending && pendingPaper.Creator == scope.Actor)
+                {
+                    prefetchedCancelCatalog = await providers.CatalogAsync(pendingPaper.Items.Select(i => i.Id), ct);
+                    prefetchedCancelSources = await providers.SourcesAsync(
+                        pendingPaper.StudentId, [pendingPaper.Subject], ct);
+                }
+            }
+        }
+        else if (op == "upload" && Body.Photo is { Length: > 3 and <= 10485760 } photo &&
+            photo[0] == 255 && photo[1] == 216)
+        {
+            prefetchedScan = await renderer.RunAsync(new { action = "scan", photo }, ct);
+        }
+
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({scope.StudentId},0))", ct);
         var result = await ExecuteCoreAsync(op);

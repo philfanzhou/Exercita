@@ -15,19 +15,25 @@ public class HomeworkProcessLogRepository : IHomeworkProcessLogRepository
         _dbContext = dbContext;
     }
 
-    public async Task AddAsync(HomeworkProcessLogModel model)
+    public async Task AddAsync(HomeworkProcessLogModel model, CancellationToken cancellationToken = default)
     {
         var entity = model.Adapt<HomeworkProcessLogEntity>();
-        await _dbContext.HomeworkProcessLogs.AddAsync(entity);
+        await _dbContext.HomeworkProcessLogs.AddAsync(entity, cancellationToken);
     }
 
-    public async Task<List<HomeworkProcessLogModel>> GetByHomeworkIdAsync(Guid homeworkId)
+    public async Task<List<HomeworkProcessLogModel>> GetByHomeworkIdAsync(Guid homeworkId,
+        CancellationToken cancellationToken = default)
     {
-        var entities = await _dbContext.HomeworkProcessLogs
+        var entities = await _dbContext.HomeworkProcessLogs.AsNoTracking()
             .Where(l => l.HomeworkId == homeworkId)
             .OrderByDescending(l => l.CreatedAt)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
         return entities.Adapt<List<HomeworkProcessLogModel>>();
     }
+
+    public Task<bool> ExistsWithActionsAsync(Guid homeworkId, int[] actions,
+        CancellationToken cancellationToken = default) =>
+        _dbContext.HomeworkProcessLogs.AsNoTracking()
+            .AnyAsync(l => l.HomeworkId == homeworkId && actions.Contains(l.Action), cancellationToken);
 
 }

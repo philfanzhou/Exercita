@@ -61,42 +61,42 @@ public class NormalHttpEndpointsTests
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("CreateAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { req, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { req, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeSubmitAsync(SubmitHomeworkHttpRequest req, HomeworkDomainService svc)
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("SubmitAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { Guid.NewGuid(), req, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { Guid.NewGuid(), req, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeGetAsync(Guid id, string? studentId, HomeworkDomainService svc)
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("GetAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object?[] { id, studentId, null, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object?[] { id, studentId, null, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeDeleteAsync(Guid id, HomeworkDomainService svc)
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("DeleteAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, svc, Guid.Empty })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, svc, Guid.Empty, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeUpdateAsync(Guid id, UpdateHomeworkHttpRequest req, HomeworkDomainService svc)
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("UpdateAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeReviewAsync(Guid id, ReviewHomeworkHttpRequest req, HomeworkDomainService svc)
     {
         var method = typeof(NormalHttpEndpoints).GetMethod("ReviewAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeGetTeacherTasksForStudentAsync(
@@ -106,7 +106,7 @@ public class NormalHttpEndpointsTests
         var method = typeof(NormalHttpEndpoints).GetMethod("GetTeacherTasksForStudentAsync",
             BindingFlags.NonPublic | BindingFlags.Static)!;
         return (IResult)await ((Task<IResult>)method.Invoke(
-            null, new object?[] { studentId, subject, status, homeworkType, page, size, svc })!)!;
+            null, new object?[] { studentId, subject, status, homeworkType, page, size, svc, CancellationToken.None })!)!;
     }
 
     // ===== M1 错误码映射测试（02-SPEC §3）=====
@@ -393,7 +393,7 @@ public class NormalHttpEndpointsTests
             DocumentJson = "{}",
             TeacherId = Guid.Parse(TeacherId),
         };
-        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, service })!)!;
+        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { id, req, service, CancellationToken.None })!)!;
         var env = ResponseEnvelope.Read(result);
 
         env.Success.Should().BeFalse();

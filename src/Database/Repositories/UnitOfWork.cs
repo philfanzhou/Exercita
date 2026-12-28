@@ -13,11 +13,15 @@ public class UnitOfWork : IUnitOfWork
         _dbContext = dbContext;
     }
 
-    public async Task<int> SaveChangesAsync()
+    public Task LockDailySubmissionAsync(Guid homeworkId, Guid studentId, DateOnly subDate,
+        CancellationToken cancellationToken = default) =>
+        _dbContext.LockDailySubmissionAsync(homeworkId, studentId, subDate, cancellationToken);
+
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            return await _dbContext.SaveChangesAsync();
+            return await _dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Exercita.Database.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Net.Http.Headers;
 using static Exercita.Domain.Models.Practice;
 using static Exercita.Host.Repractice.PracticeProviders;
 
@@ -21,8 +22,11 @@ public sealed partial class PracticeApi
             if (preview == null) return Results.NotFound();
             var snap = preview.Read<Preview>();
             if (snap.Creator != scope.Actor || input.Page < 1 || input.Page > snap.Count) return Forbidden();
+            var previewTag = new EntityTagHeaderValue($"\"{snap.Digest}-{input.Page}\"");
+            if (IsNotModified(previewTag)) return NotModified(previewTag);
             var pdf = await Files.ReadAsync(PreviewKey(input.Id), token);
             Require(Digest(pdf) == snap.Digest, "预览已失效");
+            http?.Response.Headers.ETag = previewTag.ToString();
             return Ok(new { image = (await providers.ImagesAsync(pdf, [input.Page], token, preview: true))[input.Page] });
         }
         var doc = await Papers.SingleOrDefaultAsync(x => x.Id == input.Id, token);
@@ -32,14 +36,20 @@ public sealed partial class PracticeApi
             paper.Items, paper.Confirmer });
         if (op == "file")
         {
+            var fileTag = new EntityTagHeaderValue($"\"{paper.Digest}\"");
+            if (IsNotModified(fileTag)) return NotModified(fileTag);
+            // Digest verification needs the complete file, so this route keeps the buffered read.
             var pdf = await Files.ReadAsync(FileKey(paper.Id), token);
             Require(Digest(pdf) == paper.Digest, "试卷校验失败");
-            return Results.File(pdf, "application/pdf", "practice.pdf");
+            return Results.File(pdf, "application/pdf", "practice.pdf",
+                enableRangeProcessing: false, lastModified: null, entityTag: fileTag);
         }
         if (op == "photo")
         {
             if (!paper.Pages.TryGetValue(input.Page, out var page)) return Results.NotFound();
-            return Results.File(await providers.PhotoAsync(paper, page.Part, token), "image/jpeg");
+            var photoTag = new EntityTagHeaderValue($"\"{page.Digest}\"");
+            if (IsNotModified(photoTag)) return NotModified(photoTag);
+            return new PhotoStreamResult(await providers.OpenPhotoAsync(paper, page.Part, token), photoTag);
         }
         if (op == "confirm" && paper.State == Completed) return Ok(Summary(doc, paper));
         CheckVersion(doc, input.Version);
@@ -51,8 +61,8 @@ public sealed partial class PracticeApi
                 {
                     var saved = await Lists.SingleOrDefaultAsync(x => x.Subject == paper.Subject, token) ?? New("list", paper.Subject);
                     var draft = saved.Read<Draft>();
-                    var valid = await providers.CatalogAsync(paper.Items.Select(i => i.Id), token);
-                    var linked = await providers.SourcesAsync(paper.StudentId, [paper.Subject], token);
+                    var valid = prefetchedCancelCatalog ?? await providers.CatalogAsync(paper.Items.Select(i => i.Id), token);
+                    var linked = prefetchedCancelSources ?? await providers.SourcesAsync(paper.StudentId, [paper.Subject], token);
                     draft.Add(paper.Items.Select(i => i.Id).Where(id => valid.GetValueOrDefault(id)?.Subject == paper.Subject &&
                         linked.Any(s => s.Key == id)));
                     saved.Write(draft);
@@ -63,7 +73,7 @@ public sealed partial class PracticeApi
                 if (scope.Teacher || !paper.CanUpload) return Forbidden();
                 if (input.Photo is not { Length: > 3 and <= 10485760 } bytes || bytes[0] != 255 || bytes[1] != 216)
                     return Results.BadRequest();
-                var scan = await renderer.RunAsync(new { action = "scan", photo = bytes }, token);
+                var scan = prefetchedScan ?? await renderer.RunAsync(new { action = "scan", photo = bytes }, token);
                 var url = JsonSerializer.Deserialize<JsonElement>(scan).GetProperty("url").GetString();
                 var slot = url == null ? input.Page : Array.FindIndex(paper.Locators, x => providers.Link(x) == url)+1;
                 if (url == null && slot == 0) return Ok(new { needsPage = true });
@@ -140,6 +150,38 @@ public sealed partial class PracticeApi
         task.Status = paper.State == Completed ? 3 : paper.SubmittedAt.HasValue ? 2 : 1;
         task.UpdatedAt = DateTimeOffset.UtcNow;
         return Ok(Summary(doc, paper));
+    }
+
+    private bool IsNotModified(EntityTagHeaderValue entityTag)
+    {
+        if (http == null) return false;
+        var ifNoneMatch = http.Request.GetTypedHeaders().IfNoneMatch;
+        return ifNoneMatch.Any(tag => tag.Tag == "*" || tag.Tag == entityTag.Tag);
+    }
+
+    private IResult NotModified(EntityTagHeaderValue entityTag)
+    {
+        if (http != null) http.Response.Headers.ETag = entityTag.ToString();
+        return Results.StatusCode(StatusCodes.Status304NotModified);
+    }
+
+    private sealed class PhotoStreamResult(HttpResponseMessage response, EntityTagHeaderValue entityTag) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            using (response)
+            {
+                response.EnsureSuccessStatusCode();
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                context.Response.ContentType = "image/jpeg";
+                context.Response.Headers.ETag = entityTag.ToString();
+                context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+                if (response.Content.Headers.ContentLength is { } length && length >= 0)
+                    context.Response.ContentLength = length;
+                await using var stream = await response.Content.ReadAsStreamAsync(context.RequestAborted);
+                await stream.CopyToAsync(context.Response.Body, context.RequestAborted);
+            }
+        }
     }
 
     private void ScheduleDelete(Paper paper, Guid part)

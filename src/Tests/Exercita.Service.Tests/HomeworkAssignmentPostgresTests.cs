@@ -247,15 +247,17 @@ public sealed class HomeworkAssignmentPostgresTests
                 new HttpClient(handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
             var firstClean = Cleaner(first).CleanAsync();
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var secondClean = Cleaner(second).CleanAsync();
             try
             {
-                await AssertWaitingForLockAsync(options);
+                // The first worker holds a durable cleanup reservation, so a concurrent worker leaves the row alone.
+                (await Cleaner(second).CleanAsync().WaitAsync(TimeSpan.FromSeconds(5))).Should().BeFalse();
                 handler.Calls.Should().Be(1);
             }
             finally { handler.Release.TrySetResult(); }
-            (await Task.WhenAll(firstClean, secondClean).WaitAsync(TimeSpan.FromSeconds(5))).Should().OnlyContain(done => done);
+            (await firstClean.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
             handler.Calls.Should().Be(1);
+            await using var verify = new HomeworkDbContext(options);
+            (await verify.HomeworkImageCleanup.CountAsync()).Should().Be(0);
         });
     }
 
@@ -273,28 +275,24 @@ public sealed class HomeworkAssignmentPostgresTests
             var clean = new HomeworkImageCleaner(cleaning,
                 new HttpClient(handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance).CleanAsync();
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await using var writing = new HomeworkDbContext(options);
-            var edit = Service(writing).UpdateAssignmentAsync(homework.Id, new() { ActorId = homework.TeacherId!.Value,
-                Attachments = new() { new() { Kind = "image", ImagePath = path } } });
-            try { await AssertWaitingForLockAsync(options); }
+            try
+            {
+                await using var writing = new HomeworkDbContext(options);
+                // The in-flight cleanup reservation must never satisfy a late attachment save.
+                var edit = () => Service(writing).UpdateAssignmentAsync(homework.Id, new()
+                {
+                    ActorId = homework.TeacherId!.Value,
+                    Attachments = new() { new() { Kind = "image", ImagePath = path } }
+                });
+                await edit.Should().ThrowAsync<HomeworkValidationException>()
+                    .Where(e => e.ErrorCode == "HOMEWORK_UPLOAD_EXPIRED");
+            }
             finally { handler.Release.TrySetResult(); }
             (await clean).Should().BeTrue();
-            Func<Task> lateSave = async () => await edit;
-            await lateSave.Should().ThrowAsync<HomeworkValidationException>().Where(e => e.ErrorCode == "HOMEWORK_UPLOAD_EXPIRED");
-            (await cleaning.HomeworkAttachments.CountAsync()).Should().Be(0);
+            await using var verify = new HomeworkDbContext(options);
+            (await verify.HomeworkAttachments.CountAsync()).Should().Be(0);
+            (await verify.HomeworkImageCleanup.CountAsync()).Should().Be(0);
         });
-    }
-
-    private static async Task AssertWaitingForLockAsync(DbContextOptions<HomeworkDbContext> options)
-    {
-        await using var observer = new HomeworkDbContext(options);
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var waiting = await observer.Database.SqlQueryRaw<int>("SELECT COUNT(*)::int AS \"Value\" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").SingleAsync();
-            if (waiting > 0) return;
-            await Task.Delay(20);
-        }
-        throw new InvalidOperationException("The competing write did not wait for assignment cleanup");
     }
 
     private sealed class CleanupGate : HttpMessageHandler
@@ -338,6 +336,14 @@ public sealed class HomeworkAssignmentPostgresTests
 
     private sealed class BeforeSave(HomeworkDbContext db, Func<Task> otherWrite) : IUnitOfWork
     {
-        public async Task<int> SaveChangesAsync() { await otherWrite(); return await new UnitOfWork(db).SaveChangesAsync(); }
+        public Task LockDailySubmissionAsync(Guid homeworkId, Guid studentId, DateOnly subDate,
+            CancellationToken cancellationToken = default) =>
+            new UnitOfWork(db).LockDailySubmissionAsync(homeworkId, studentId, subDate, cancellationToken);
+
+        public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            await otherWrite();
+            return await new UnitOfWork(db).SaveChangesAsync(cancellationToken);
+        }
     }
 }

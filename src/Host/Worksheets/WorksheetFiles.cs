@@ -1,6 +1,7 @@
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Net.Http.Headers;
 
 namespace Exercita.Host.Worksheets;
 
@@ -45,13 +46,29 @@ public sealed class WorksheetFiles : IDisposable
         return buffer.ToArray();
     }
 
-    public IResult Download(string key, string? fileName = null) =>
-        new WorksheetDownload(client, bucket, key, fileName);
+    // Strong validator for the immutable object written once per worksheet ID.
+    public static EntityTagHeaderValue EntityTag(Guid worksheetId, int byteLength) =>
+        new($"\"{worksheetId:N}-{byteLength}\"");
 
-    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName) : IResult
+    public IResult Download(string key, string? fileName = null, EntityTagHeaderValue? entityTag = null) =>
+        new WorksheetDownload(client, bucket, key, fileName, entityTag);
+
+    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName,
+        EntityTagHeaderValue? entityTag) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
+            if (entityTag != null)
+            {
+                context.Response.Headers.ETag = entityTag.ToString();
+                var ifNoneMatch = context.Request.GetTypedHeaders().IfNoneMatch;
+                if (ifNoneMatch.Any(tag => tag.Tag == "*" || tag.Tag == entityTag.Tag))
+                {
+                    context.Response.StatusCode = StatusCodes.Status304NotModified;
+                    return;
+                }
+                context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+            }
             var ct = context.RequestAborted;
             using var response = await storage.GetObjectAsync(bucketName, objectKey, ct);
             if (response.ContentLength >= 0) context.Response.ContentLength = response.ContentLength;

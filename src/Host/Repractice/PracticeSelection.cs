@@ -39,8 +39,13 @@ public sealed partial class PracticeApi
             saved.Write(layout);
             return Ok(new { saved.Version });
         }
-        var sources = await providers.SourcesAsync(scope.StudentId, scope.Subjects, token);
-        var catalog = await providers.CatalogAsync(sources.Select(s => s.Key), token);
+        var sources = prefetchedSources;
+        var catalog = prefetchedCatalog;
+        if (sources == null || catalog == null)
+        {
+            sources = await providers.SourcesAsync(scope.StudentId, scope.Subjects, token);
+            catalog = await providers.CatalogAsync(sources.Select(s => s.Key), token);
+        }
         var originals = sources.Where(s => catalog.GetValueOrDefault(s.Key)?.Subject == s.Subject)
             .GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.ToArray());
         var lists = (await Lists.ToListAsync(token)).ToDictionary(d => d.Subject);

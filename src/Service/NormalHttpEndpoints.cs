@@ -30,12 +30,12 @@ public static class NormalHttpEndpoints
 
     // Internal reservation: unclaimed promoted images remain eligible for durable cleanup.
     private static async Task<IResult> RegisterAssignmentUploadsAsync(
-        [FromBody] AssignmentUploadRequest request, HomeworkDomainService service)
+        [FromBody] AssignmentUploadRequest request, HomeworkDomainService service, CancellationToken ct)
     {
         try
         {
             await service.RegisterAssignmentUploadsAsync(request.HomeworkId, request.StudentId,
-                request.ActorId, request.ImagePaths ?? new());
+                request.ActorId, request.ImagePaths ?? new(), ct);
             return HomeworkHttpResponse.Ok();
         }
         catch (HomeworkValidationException ex) { return MapDomainError(ex); }
@@ -43,7 +43,7 @@ public static class NormalHttpEndpoints
 
     private static async Task<IResult> CreateAsync(
         [FromBody] CreateHomeworkHttpRequest request,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.StudentId))
             return HomeworkHttpResponse.BadRequest("HOMEWORK_STUDENT_IDS_REQUIRED", "缺少学生ID");
@@ -74,7 +74,7 @@ public static class NormalHttpEndpoints
             var (created, _) = await service.CreateHomeworkAsync(
                 homework,
                 request.ImagePaths,
-                request.AssignmentInstructions ?? request.Comments, request.Attachments);
+                request.AssignmentInstructions ?? request.Comments, request.Attachments, ct);
 
             return HomeworkHttpResponse.Ok(new { homework_id = created.Id.ToString() });
         }
@@ -88,9 +88,9 @@ public static class NormalHttpEndpoints
         Guid id,
         [FromQuery] string? studentId,
         [FromQuery] Guid? teacherId,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
-        var (homework, detail) = await service.GetHomeworkAsync(id);
+        var (homework, detail) = await service.GetHomeworkAsync(id, ct);
         if (homework == null)
             return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");
 
@@ -100,7 +100,7 @@ public static class NormalHttpEndpoints
         // teacherId is retained as a compatibility query parameter only. Teacher authorization
         // is student-scoped and is enforced by the trusted Portal BFF, not by task creator ID.
 
-        var annotations = await service.GetAnnotationsAsync(id);
+        var annotations = await service.GetAnnotationsAsync(id, ct);
         var view = new HomeworkViewResponse
         {
             Id = homework.Id,
@@ -116,9 +116,9 @@ public static class NormalHttpEndpoints
             HomeworkType = homework.HomeworkType,
             PlanId = homework.PlanId,
             AssignmentInstructions = homework.AssignmentInstructions ?? detail?.AssignmentInstructions,
-            Attachments = await service.GetAssignmentAttachmentsAsync(id),
+            Attachments = await service.GetAssignmentAttachmentsAsync(id, ct),
             AssignmentVersion = homework.AssignmentVersion,
-            HasSubmissions = await service.HasSubmissionsAsync(homework),
+            HasSubmissions = await service.HasSubmissionsAsync(homework, detail, ct),
             PeriodDays = homework.PeriodDays,
             StartDate = homework.StartDate,
             GradingType = homework.HomeworkType == HomeworkTypeConstants.Normal
@@ -148,13 +148,14 @@ public static class NormalHttpEndpoints
     }
 
     private static async Task<IResult> SaveAnnotationAsync(
-        Guid id, [FromBody] SaveHomeworkAnnotationHttpRequest request, HomeworkDomainService service)
+        Guid id, [FromBody] SaveHomeworkAnnotationHttpRequest request, HomeworkDomainService service,
+        CancellationToken ct)
     {
         try
         {
             var annotation = await service.SaveAnnotationAsync(
                 id, request.SourceImagePath, request.DocumentJson,
-                request.TeacherId, request.BaseEditToken);
+                request.TeacherId, request.BaseEditToken, ct);
             return HomeworkHttpResponse.Ok(ToAnnotationView(annotation));
         }
         catch (HomeworkValidationException ex)
@@ -180,7 +181,7 @@ public static class NormalHttpEndpoints
         [FromQuery] int? size,
         [FromQuery] DateTimeOffset? createdFrom,
         [FromQuery] DateTimeOffset? createdBefore,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         // Keep pagination normalization aligned with HomeworkDomainService.
         var normalizedPage = Paging.NormalizePage(page);
@@ -195,7 +196,8 @@ public static class NormalHttpEndpoints
                 normalizedPage,
                 normalizedSize,
                 createdFrom,
-                createdBefore);
+                createdBefore,
+                ct);
 
             var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, normalizedSize);
 
@@ -214,7 +216,7 @@ public static class NormalHttpEndpoints
 
     private static async Task<IResult> UpdateAsync(
         Guid id, [FromBody] UpdateHomeworkHttpRequest request,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         var assignmentInstructions = request.AssignmentInstructions ?? request.Comments;
         try
@@ -233,7 +235,7 @@ public static class NormalHttpEndpoints
                 StartDate = request.StartDate,
                 PeriodDays = request.PeriodDays,
                 Attachments = request.Attachments,
-            });
+            }, ct);
 
             if (!success)
                 return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");
@@ -247,11 +249,11 @@ public static class NormalHttpEndpoints
     }
 
     private static async Task<IResult> DeleteAsync(
-        Guid id, HomeworkDomainService service, [FromQuery] Guid? actorId = null)
+        Guid id, HomeworkDomainService service, [FromQuery] Guid? actorId, CancellationToken ct)
     {
         try
         {
-            var pending = await service.DeleteAssignmentAsync(id, actorId ?? Guid.Empty);
+            var pending = await service.DeleteAssignmentAsync(id, actorId ?? Guid.Empty, ct);
             return pending == null
                 ? HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "Homework not found")
                 : HomeworkHttpResponse.Ok(new { cleanupPending = pending.Value });
@@ -272,7 +274,7 @@ public static class NormalHttpEndpoints
 
     private static async Task<IResult> SubmitAsync(
         Guid id, [FromBody] SubmitHomeworkHttpRequest request,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         var hasImages = request.ImagePaths is { Count: > 0 };
         var hasComments = !string.IsNullOrWhiteSpace(request.Comments);
@@ -285,7 +287,7 @@ public static class NormalHttpEndpoints
                 id,
                 request.StudentId,
                 hasImages ? request.ImagePaths : null,
-                request.Comments);
+                request.Comments, ct);
 
             if (!success)
                 return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在或学生不匹配");
@@ -300,7 +302,7 @@ public static class NormalHttpEndpoints
 
     private static async Task<IResult> ReviewAsync(
         Guid id, [FromBody] ReviewHomeworkHttpRequest request,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         try
         {
@@ -309,7 +311,7 @@ public static class NormalHttpEndpoints
                 request.ReviewerId,
                 request.ReviewComments,
                 request.GradeValue ?? request.Score,
-                request.ExpectedVersion);
+                request.ExpectedVersion, ct);
 
             if (!success)
                 return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在");
@@ -329,7 +331,7 @@ public static class NormalHttpEndpoints
         [FromQuery] string? homeworkType,
         [FromQuery] int? page,
         [FromQuery] int? size,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         var normalizedPage = Paging.NormalizePage(page);
         var normalizedSize = Paging.NormalizeSize(size, Paging.DefaultTeacherTaskSize);
@@ -342,7 +344,7 @@ public static class NormalHttpEndpoints
                 status ?? 0,
                 homeworkType,
                 normalizedPage,
-                normalizedSize);
+                normalizedSize, ct);
             var totalPages = HomeworkHttpResponse.CalculateTotalPages(totalCount, normalizedSize);
             return HomeworkHttpResponse.Ok(new
             {
