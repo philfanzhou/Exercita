@@ -1,3 +1,4 @@
+using Exercita.Host.PhotoReviews;
 using System.Data.Common;
 using Exercita.Host.Worksheets;
 using Exercita.Host.Repractice;
@@ -68,6 +69,7 @@ builder.Services.AddScoped<HomeworkDomainService>();
 
 builder.Services.AddSingleton<WorksheetFiles>();
 builder.Services.AddSingleton<WorksheetRenderer>();
+builder.Services.AddHomeworkReview(builder.Configuration);
 builder.Services.AddHostedService<WorksheetCleanup>();
 
 builder.AddPractice();
@@ -109,6 +111,7 @@ using (var scope = app.Services.CreateScope())
 app.MapNormalHttpEndpoints();
 app.MapWorksheets();
 app.MapPractice();
+app.MapHomeworkReview();
 app.MapPeriodicCheckInEndpoints();
 app.MapVocabularyPlanEndpoints();
 app.MapGet("/", () => "Homework WebAPI host is running.");

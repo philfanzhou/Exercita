@@ -1,0 +1,1 @@
+{"name":"ruoyu-homework-review","version":"1.0.0","minimumProviderVersion":1,"requiredCapabilities":["get_homework_review_context"],"files":[{"path":"SKILL.md","sha256":"205146113f2013d8a52fec6f4748adc6f202b2f892156260cbb7f046fbab2d33"}]}

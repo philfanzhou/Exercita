@@ -185,6 +185,7 @@ async function main() {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
   const input = JSON.parse(Buffer.concat(chunks))
+  if (input.action === 'homework-review') return require('./review.cjs').run(input)
   const practice = require('./repractice.cjs')
   if (input.action) return practice.run(input)
   const questions = []

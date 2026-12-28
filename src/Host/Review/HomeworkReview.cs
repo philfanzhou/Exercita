@@ -1,0 +1,152 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Exercita.Database;
+using Exercita.Domain.Models;
+using Exercita.Domain.Services;
+using Exercita.Host.Worksheets;
+using Microsoft.EntityFrameworkCore;
+
+namespace Exercita.Host.PhotoReviews;
+
+public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainService domain,
+    WorksheetRenderer renderer, ReviewDrafts drafts, IHttpClientFactory clients)
+{
+    public sealed record Scope(Guid Actor, Guid Student, Guid Grant, int[] Subjects, bool Write, Input Body);
+    public sealed record Input(Guid Id = default, int? Subject = null, DateOnly? SubmittedOn = null,
+        string? Snapshot = null, int Position = 0, Guid PageToken = default, Answer[]? Answers = null,
+        string? NoAnswersReason = null, Guid[]? PreviewTokens = null, string? Comment = null,
+        decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default);
+    public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
+        string? Hint = null, double? HintX = null, double? HintY = null);
+
+    private sealed record Page(int Position, string Hash);
+    private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
+        string? NoAnswersReason);
+    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade);
+    private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example);
+    internal static readonly string Skill = ReadResource("Skill");
+    internal static readonly string Manifest = ReadResource("Manifest").Trim();
+
+    private static string ReadResource(string name)
+    {
+        using var stream = typeof(HomeworkReview).Assembly.GetManifestResourceStream("Homework.Review." + name)!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().ReplaceLineEndings("\n");
+    }
+
+    private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
+    {
+        var bytes = await renderer.RunAsync(request, ct);
+        var result = JsonSerializer.Deserialize<Rendered>(bytes, JsonSerializerOptions.Web)!;
+        if (result.Error != null) throw new ReviewConflict(result.Error);
+        return result;
+    }
+
+    private static IResult Reply(object data, params string[] images) => Results.Json(new { data, images });
+
+    public async Task<IResult> ExecuteAsync(Scope scope, string operation, CancellationToken ct)
+    {
+        var input = scope.Body;
+        var submissions = from h in db.Homeworks.AsNoTracking()
+                          join d in db.HomeworkDetails.AsNoTracking() on h.Id equals d.HomeworkId
+                          where h.StudentId == scope.Student.ToString() && scope.Subjects.Contains(h.Subject)
+                              && h.HomeworkType == HomeworkTypeConstants.Normal && (h.Status == 2 || h.Status == 3)
+                              && d.SubmittedAt != null
+                          select new { h, d };
+        if (operation == "context" && input.Id == Guid.Empty)
+        {
+            var day = input.SubmittedOn ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).Date);
+            if (day == DateOnly.MinValue || day == DateOnly.MaxValue || input.Subject is < 1 or > 9)
+                throw new ReviewConflict("Invalid submission filters.");
+            var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime();
+            var end = start.AddDays(1);
+            var candidates = await submissions.Where(s => s.d.SubmittedAt >= start && s.d.SubmittedAt < end &&
+                    (input.Subject == null || s.h.Subject == input.Subject))
+                .OrderBy(s => s.h.Id).Select(s => new { s.h.Id, s.h.Subject, s.h.Title, s.h.Status, s.d.SubmittedAt })
+                .ToArrayAsync(ct);
+            if (candidates.Length != 1) return Reply(new { day, candidates, manifest = Manifest, skill = Skill });
+            input = input with { Id = candidates[0].Id };
+        }
+
+        await using var tx = operation == "submit"
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
+        var row = await submissions.SingleOrDefaultAsync(s => s.h.Id == input.Id, ct);
+        if (row == null) return Results.NotFound();
+        var homework = row.h;
+        var detail = row.d;
+        var paths = detail.ImagePaths;
+        var prefix = $"uploads/homework/{input.Id:D}/{scope.Student:D}/";
+        if (paths.Count is < 1 or > 30 || paths.Distinct().Count() != paths.Count ||
+            paths.Any(path => path == null || !path.StartsWith(prefix, StringComparison.Ordinal) ||
+                path.Length != prefix.Length + 36 || !path.EndsWith(".jpg", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(path.AsSpan(prefix.Length, 32), "N", out _)))
+            throw new ReviewConflict("A complete set of original submission photos is required.");
+
+        var previous = (await domain.GetAnnotationsAsync(input.Id, ct)).ToDictionary(a => a.SourceImagePath);
+        var pages = paths.Select((path, index) => new { position = index + 1,
+            editToken = previous.GetValueOrDefault(path)?.EditToken }).ToArray();
+        var snapshot = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            scope.Actor, scope.Student, scope.Grant, homework.Id, homework.Subject, homework.AssignmentVersion,
+            homework.UpdatedAt, homework.Status, homework.GradingType, homework.MaxScore, detail.SubmittedAt,
+            detail.ReviewedAt, detail.ReviewComments, detail.GradeValue, paths, pages, Skill
+        })));
+        if (operation == "context")
+        {
+            var sample = await RenderAsync(new { action = "homework-review", example = true }, ct);
+            return Reply(new
+            {
+                skill = Skill, manifest = Manifest, sample.Example, snapshot, homework.Id, homework.Subject, homework.Title,
+                homework.Status, instructions = homework.AssignmentInstructions ?? detail.AssignmentInstructions,
+                gradingType = homework.GradingType ?? "Points",
+                maximum = homework.GradingType switch { "CommentOnly" => (decimal?)null, "Percentage" => 100m,
+                    _ => homework.MaxScore ?? 100m },
+                detail.SubmittedAt, detail.SubmissionComments, detail.ReviewedAt, detail.ReviewComments,
+                detail.GradeValue, pages
+            }, sample.Images);
+        }
+        if (snapshot != input.Snapshot) throw new ReviewConflict("Submission changed. Reload review context.");
+        if (operation is "page" or "preview")
+        {
+            var page = operation == "preview" ? drafts.Get<Page>(input.PageToken, snapshot) : null;
+            var position = page?.Position ?? input.Position;
+            if (position < 1 || position > paths.Count) throw new ReviewConflict("Invalid page.");
+            var path = paths[position - 1];
+            using var client = clients.CreateClient("review-images");
+            var image = await client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
+                Uri.EscapeDataString(path), ct);
+            if (image is not [255, 216, ..] || image.Length > 16 * 1024 * 1024)
+                throw new ReviewConflict("Unreadable original.");
+            var hash = Convert.ToHexString(SHA256.HashData(image));
+            if (page == null)
+                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash)),
+                    previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
+            if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
+            return await PreviewAsync(snapshot, position, image, input, ct);
+        }
+        if (operation == "validate")
+        {
+            var previews = Collect(input.PreviewTokens, paths.Count, snapshot);
+            if (!input.ReplaceExisting && (homework.Status == 3 || pages.Any(p => p.editToken != null) ||
+                !string.IsNullOrWhiteSpace(detail.ReviewComments)))
+                throw new ReviewConflict("This replaces prior work. Set replaceExisting only for an intended revision.");
+            var comment = input.Comment?.Trim();
+            if (string.IsNullOrEmpty(comment) || comment.Length > 80 || comment.Any(char.IsControl) ||
+                comment.Count(c => "。！？!?".Contains(c)) > 2)
+                throw new ReviewConflict("Use a short overall comment of one or two sentences.");
+            HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
+            if (input.GradeValue.HasValue && previews.Any(p => p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
+                throw new ReviewConflict("Resolve unreadable work before grading numerically.");
+            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue);
+            return Reply(new { validationToken = drafts.Put(snapshot, validation), comment, input.GradeValue,
+                pages = previews.Select(p => new { p.Position, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason }) });
+        }
+        if (operation != "submit") return Results.NotFound();
+        var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);
+        var ready = Collect(valid.Tokens, paths.Count, snapshot);
+        var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, ct);
+        await tx!.CommitAsync(ct);
+        return receipt;
+    }
+}

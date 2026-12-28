@@ -17,3 +17,21 @@ The Teacher BFF checks managed-student access for every operation. For assignmen
 - 服务启动时把旧当前 Revision JSON 迁入批注主表，再自动删除 Revision 表和次数列。Exercita 的图片引用接口只保留学生原图；旧 `reviews/` 派生图由 Admin Portal 启动清理。
 
 学生图片转正与引用主责见 [ADR-0005](https://gitee.com/philfanzhou/Ruoyu.Study/blob/4181bb6431561bb4be85d3acb09f75463b44a062/docs/adr/0005-homework-image-promotion-and-reference-ownership.md)，当前批注 JSON 决定见 [ADR-0007](https://gitee.com/philfanzhou/Ruoyu.Study/blob/4181bb6431561bb4be85d3acb09f75463b44a062/docs/adr/0007-homework-annotation-current-document.md)。
+
+## Teacher photo review through Ruoyu MCP
+
+Exercita owns the [workflow](../../../src/Host/Review/SKILL.md), [manifest](../../../src/Host/Review/manifest.json), examples and layout. Private POST requests to `/internal/homework-review/{operation}` require the dedicated `HomeworkReview:PortalKey` bearer shared only with the User Portal (at least 32 printable non-space ASCII characters). Leave it unset to disable access. Use a protected internal connection. The gateway verifies the device, learner link and teacher assignment. Exercita restricts every operation to the delegated actor, learner, current subjects and effect. Only submit accepts write=true. The skill operation returns public instructions and the manifest.
+
+| Operation | Behavior |
+| --- | --- |
+| context | Select submitted or reviewed Normal homework by ID or Beijing submission date and optional subject. Resolve ambiguity by ID. Return instructions, scheme, inventory, current feedback, a structured example with synthetic before/after images and a snapshot bound to the grant and submission. |
+| page | Resolve one original by submission position. Verify its scoped storage path and return the original, existing document and page token. |
+| preview | Check the token and original hash. Generate an overlay and version 1 document using the worksheet Node renderer. A successful preview supersedes earlier previews for this page. |
+| validate | Require ordered, complete previews, explicit revision intent for prior reviews, at least one mark, a brief summary and a valid grade. Resolve unclear writing before numeric grading. Return a validation token and counts. |
+| submit | Recheck the snapshot and previews. Save the exact documents with optimistic edit tokens and the domain review in a repeatable-read transaction. Compare stored documents, reviewer, grade, summary and status before committing. |
+
+Answer rectangles use fractions of width and height. Mark sizes scale with image width. A correct answer gets a check. Wrong, missing and incomplete answers get two crossed strokes and one short note in one editable batch. Unclear positions and explicitly classified non-answer pages have no marks. A revision replaces the entire annotation set. Layout protects supplied rectangles and prefers nearby whitespace. The agent must inspect placement and judge completeness.
+
+Only final documents, review and the ordinary process log persist. Drafts use a dedicated 32 MiB process cache and expire within two hours. Use one instance or route each review to the same instance. Eviction, restart or submission changes require a new context. No database migration, stored overlay or AI service is required.
+
+Install renderer dependencies with `npm ci` in `src/Host/renderer` and run `node --test review.test.cjs`. Set `PRACTICE_TEST_RENDERER` to that directory and `HOMEWORK_REFERENCE_TEST_CONNECTION` to a disposable PostgreSQL admin connection. Run `dotnet test src/Exercita.sln -c Release --filter FullyQualifiedName~PhotoReviewTests` to exercise nine pages and rollback.
