@@ -29,14 +29,16 @@ public partial class HomeworkDomainService
     private IHomeworkAttachmentRepository AttachmentRepository => _attachmentRepository
         ?? throw new InvalidOperationException("Homework attachment repository is required");
 
-    public Task<List<HomeworkAttachmentModel>> GetAssignmentAttachmentsAsync(Guid id) =>
-        _attachmentRepository?.GetAsync(id) ?? Task.FromResult(new List<HomeworkAttachmentModel>());
+    public Task<List<HomeworkAttachmentModel>> GetAssignmentAttachmentsAsync(Guid id,
+        CancellationToken cancellationToken = default) =>
+        _attachmentRepository?.GetAsync(id, cancellationToken) ?? Task.FromResult(new List<HomeworkAttachmentModel>());
 
-    public async Task RegisterAssignmentUploadsAsync(Guid id, string studentId, Guid actorId, List<string> paths)
+    public async Task RegisterAssignmentUploadsAsync(Guid id, string studentId, Guid actorId, List<string> paths,
+        CancellationToken cancellationToken = default)
     {
         if (id == Guid.Empty || actorId == Guid.Empty || !Guid.TryParse(studentId, out var student) || student == Guid.Empty)
             throw new HomeworkValidationException("HOMEWORK_INVALID_REQUEST", "Upload registration requires canonical IDs");
-        var homework = await _homework.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id, cancellationToken);
         if (homework != null)
         {
             EnsureAssignmentOwner(homework, actorId);
@@ -46,21 +48,29 @@ public partial class HomeworkDomainService
         var target = homework ?? new HomeworkModel { Id = id, StudentId = student.ToString(), TeacherId = actorId };
         var attachments = ValidateAttachments(target, paths.Select(path =>
             new HomeworkAttachmentModel { Kind = "image", ImagePath = path }).ToList());
-        await AttachmentRepository.RegisterUploadsAsync(id, target.StudentId, attachments.Select(a => a.ImagePath!).ToList());
-        await _unitOfWork.SaveChangesAsync();
+        await AttachmentRepository.RegisterUploadsAsync(id, target.StudentId,
+            attachments.Select(a => a.ImagePath!).ToList(), cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<bool> HasSubmissionsAsync(HomeworkModel homework)
+    public async Task<bool> HasSubmissionsAsync(HomeworkModel homework, CancellationToken cancellationToken = default)
     {
         if (homework.Status != (int)HomeworkStatus.Pending) return true;
-        var detail = await _details.GetByHomeworkIdAsync(homework.Id);
+        var detail = await _details.GetByHomeworkIdAsync(homework.Id, cancellationToken);
+        return await HasSubmissionsAsync(homework, detail, cancellationToken);
+    }
+
+    public async Task<bool> HasSubmissionsAsync(HomeworkModel homework, HomeworkDetailModel? detail,
+        CancellationToken cancellationToken = default)
+    {
+        if (homework.Status != (int)HomeworkStatus.Pending) return true;
         if (detail != null && (detail.SubmittedAt.HasValue || detail.ReviewedAt.HasValue
             || detail.ReviewedBy.HasValue || detail.Score.HasValue || detail.GradeValue.HasValue
             || !string.IsNullOrWhiteSpace(detail.ReviewComments)
             || detail.ImagePaths.Count > 0 || !string.IsNullOrWhiteSpace(detail.SubmissionComments))) return true;
-        if ((await _dailySubmissions.GetByHomeworkAsync(homework.Id))?.Count > 0) return true;
-        return (await _processLog.GetByHomeworkIdAsync(homework.Id))?.Any(log =>
-            log.Action is (int)ProcessAction.Submitted or (int)ProcessAction.Reviewed) == true;
+        if (await _dailySubmissions.ExistsForHomeworkAsync(homework.Id, cancellationToken)) return true;
+        return await _processLog.ExistsWithActionsAsync(homework.Id,
+            [(int)ProcessAction.Submitted, (int)ProcessAction.Reviewed], cancellationToken);
     }
 
     private static void EnsureAssignmentOwner(HomeworkModel homework, Guid actorId)
@@ -71,9 +81,10 @@ public partial class HomeworkDomainService
             throw new HomeworkValidationException("HOMEWORK_INVALID_TYPE", "This homework type cannot be changed");
     }
 
-    public async Task<bool> UpdateAssignmentAsync(Guid id, HomeworkAssignmentUpdate update)
+    public async Task<bool> UpdateAssignmentAsync(Guid id, HomeworkAssignmentUpdate update,
+        CancellationToken cancellationToken = default)
     {
-        var homework = await _homework.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id, cancellationToken);
         if (homework == null) return false;
         EnsureAssignmentOwner(homework, update.ActorId);
         if (update.ExpectedVersion.HasValue && update.ExpectedVersion != homework.AssignmentVersion)
@@ -91,7 +102,7 @@ public partial class HomeworkDomainService
             var periodDays = update.PeriodDays ?? homework.PeriodDays ?? 0;
             if (periodDays <= 0 || update.StartDate == default(DateOnly))
                 throw new HomeworkValidationException("HOMEWORK_INVALID_DATE", "Check-in window is invalid");
-            if (await HasSubmissionsAsync(homework))
+            if (await HasSubmissionsAsync(homework, cancellationToken))
                 throw new HomeworkValidationException("HOMEWORK_WINDOW_LOCKED", "A submitted check-in window cannot be changed");
             var start = update.StartDate ?? homework.StartDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
             CheckInWindowEnd(start, periodDays);
@@ -140,7 +151,7 @@ public partial class HomeworkDomainService
         homework.AssignmentVersion++;
         if (update.AssignmentInstructions != null || resetReview)
         {
-            var detail = await _details.GetByHomeworkIdAsync(id);
+            var detail = await _details.GetByHomeworkIdAsync(id, cancellationToken);
             if (detail == null && resetReview) throw DetailNotFoundError();
             if (detail != null)
             {
@@ -152,32 +163,32 @@ public partial class HomeworkDomainService
                     detail.ReviewedAt = null;
                     detail.ReviewedBy = null;
                 }
-                await _details.UpdateAsync(detail);
+                await _details.UpdateAsync(detail, cancellationToken);
             }
         }
-        if (attachments != null) await AttachmentRepository.ReplaceAsync(homework, attachments);
-        await _homework.UpdateAsync(homework);
-        await _unitOfWork.SaveChangesAsync();
-        if (_imageCleaner != null) await _imageCleaner.CleanAsync(id);
+        if (attachments != null) await AttachmentRepository.ReplaceAsync(homework, attachments, cancellationToken);
+        await _homework.UpdateAsync(homework, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (_imageCleaner != null) await _imageCleaner.CleanAsync(id, cancellationToken);
         return true;
     }
 
     // Null means not found; true means physical image cleanup is queued for retry.
-    public async Task<bool?> DeleteAssignmentAsync(Guid id, Guid actorId)
+    public async Task<bool?> DeleteAssignmentAsync(Guid id, Guid actorId, CancellationToken cancellationToken = default)
     {
-        var homework = await _homework.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id, cancellationToken);
         if (homework == null) return null;
         EnsureAssignmentOwner(homework, actorId);
-        if (await HasSubmissionsAsync(homework))
+        if (await HasSubmissionsAsync(homework, cancellationToken))
             throw new HomeworkValidationException("HOMEWORK_ALREADY_SUBMITTED", "Submitted homework cannot be deleted");
-        await AttachmentRepository.ReplaceAsync(homework, new());
+        await AttachmentRepository.ReplaceAsync(homework, new(), cancellationToken);
         homework.DeletedAt = DateTimeOffset.UtcNow;
         homework.UpdatedAt = homework.DeletedAt;
         homework.AssignmentVersion++;
-        await _homework.UpdateAsync(homework);
+        await _homework.UpdateAsync(homework, cancellationToken);
         // Deletion and the durable image cleanup queue commit together. No submission or log is deleted.
-        await _unitOfWork.SaveChangesAsync();
-        return _imageCleaner == null || !await _imageCleaner.CleanAsync(id);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        return _imageCleaner == null || !await _imageCleaner.CleanAsync(id, cancellationToken);
     }
 
     private static List<HomeworkAttachmentModel> ValidateAttachments(

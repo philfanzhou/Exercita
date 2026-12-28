@@ -15,22 +15,36 @@ public class HomeworkRepository : IHomeworkRepository
         _dbContext = dbContext;
     }
 
-    public async Task AddAsync(HomeworkModel model)
+    public async Task AddAsync(HomeworkModel model, CancellationToken cancellationToken = default)
     {
         var entity = model.Adapt<HomeworkEntity>();
-        await _dbContext.Homeworks.AddAsync(entity);
+        await _dbContext.Homeworks.AddAsync(entity, cancellationToken);
     }
 
-    public async Task<HomeworkModel?> GetByIdAsync(Guid id)
+    public async Task<HomeworkModel?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var entity = await _dbContext.Homeworks.FindAsync(id);
-        return entity is { DeletedAt: null } ? entity.Adapt<HomeworkModel>() : null;
+        var entity = await _dbContext.Homeworks.AsNoTracking()
+            .FirstOrDefaultAsync(h => h.Id == id, cancellationToken);
+        if (entity is not { DeletedAt: null }) return null;
+        var model = entity.Adapt<HomeworkModel>();
+        // A no-tracking read must still carry the concurrency tokens the caller read, so
+        // UpdateAsync can use them as EF original values and reject a concurrent write.
+        model.OriginalUpdatedAt = entity.UpdatedAt;
+        model.OriginalAssignmentVersion = entity.AssignmentVersion;
+        model.HasConcurrencySnapshot = true;
+        return model;
     }
 
-    public async Task<bool> UpdateAsync(HomeworkModel model)
+    public async Task<bool> UpdateAsync(HomeworkModel model, CancellationToken cancellationToken = default)
     {
-        var entity = await _dbContext.Homeworks.FindAsync(model.Id);
+        var entity = await _dbContext.Homeworks.FindAsync([model.Id], cancellationToken);
         if (entity == null) return false;
+        if (model.HasConcurrencySnapshot)
+        {
+            var entry = _dbContext.Entry(entity);
+            entry.Property(e => e.AssignmentVersion).OriginalValue = model.OriginalAssignmentVersion;
+            entry.Property(e => e.UpdatedAt).OriginalValue = model.OriginalUpdatedAt;
+        }
 
         entity.DeletedAt = model.DeletedAt;
         entity.AssignmentVersion = model.AssignmentVersion;
@@ -57,7 +71,8 @@ public class HomeworkRepository : IHomeworkRepository
     }
 
     public async Task<(List<HomeworkModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetListAsync(
-        string studentId, int subject, int status, int page, int size, HomeworkDateRange range)
+        string studentId, int subject, int status, int page, int size, HomeworkDateRange range,
+        CancellationToken cancellationToken = default)
     {
         var from = range.From.ToUniversalTime();
         var before = range.Before.ToUniversalTime();
@@ -68,7 +83,7 @@ public class HomeworkRepository : IHomeworkRepository
         if (subject > 0) query = query.Where(h => h.Subject == subject);
         var statusCounts = await query.GroupBy(h => h.Status)
             .Select(group => new { Status = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(group => group.Status, group => group.Count);
+            .ToDictionaryAsync(group => group.Status, group => group.Count, cancellationToken);
         var allCount = statusCounts.Values.Sum();
         statusCounts[0] = allCount;
         if (status > 0) query = query.Where(h => h.Status == status);
@@ -79,7 +94,7 @@ public class HomeworkRepository : IHomeworkRepository
             .ThenByDescending(h => h.Id)
             .Skip((page - 1) * size)
             .Take(size)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         return (items.Adapt<List<HomeworkModel>>(), totalCount, statusCounts);
     }
@@ -89,16 +104,17 @@ public class HomeworkRepository : IHomeworkRepository
     /// New rows use BatchId. Legacy rows use the complete
     /// (teacher_id, title, subject, start_date, period_days) signature.
     /// </summary>
-    public async Task<List<HomeworkModel>> GetSiblingsByBatchAsync(HomeworkModel homework)
+    public async Task<List<HomeworkModel>> GetSiblingsByBatchAsync(HomeworkModel homework,
+        CancellationToken cancellationToken = default)
     {
         // New path: stable batch id groups all student rows created by one request.
         if (homework.BatchId.HasValue)
         {
-            var entities = await _dbContext.Homeworks
+            var entities = await _dbContext.Homeworks.AsNoTracking()
                 .Where(h => h.BatchId == homework.BatchId.Value
                          && h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
                 .OrderBy(h => h.StudentId)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
             return entities.Adapt<List<HomeworkModel>>();
         }
 
@@ -116,7 +132,7 @@ public class HomeworkRepository : IHomeworkRepository
         var startDate = homework.StartDate;
         var periodDays = homework.PeriodDays;
 
-        var legacyEntities = await _dbContext.Homeworks
+        var legacyEntities = await _dbContext.Homeworks.AsNoTracking()
             .Where(h => h.TeacherId == teacherId
                      && h.Title == title
                      && h.Subject == subject
@@ -125,13 +141,14 @@ public class HomeworkRepository : IHomeworkRepository
                      && h.BatchId == null
                      && h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
             .OrderBy(h => h.StudentId)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         return legacyEntities.Adapt<List<HomeworkModel>>();
     }
 
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
-        string studentId, int subject, int status, string? homeworkType, int page, int size)
+        string studentId, int subject, int status, string? homeworkType, int page, int size,
+        CancellationToken cancellationToken = default)
     {
         var query = _dbContext.Homeworks.AsNoTracking().Where(h => h.StudentId == studentId &&
             (h.HomeworkType == HomeworkTypeConstants.Normal || h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn));
@@ -142,7 +159,7 @@ public class HomeworkRepository : IHomeworkRepository
         var normal = query.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal);
         var statusCounts = await normal.GroupBy(h => h.Status)
             .Select(g => new { Status = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Status, x => x.Count);
+            .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
 
         // One student is already selected. Only legacy check-ins need the configuration
         // columns to distinguish batches. Each normal assignment remains its own task.
@@ -157,7 +174,7 @@ public class HomeworkRepository : IHomeworkRepository
             Days = h.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn && h.BatchId == null ? h.PeriodDays : null,
         });
 
-        var total = status > 0 ? statusCounts.GetValueOrDefault(status) : await groups.CountAsync();
+        var total = status > 0 ? statusCounts.GetValueOrDefault(status) : await groups.CountAsync(cancellationToken);
         var offset = (long)(page - 1) * size;
         if (offset >= total) return ([], total, statusCounts);
 
@@ -167,7 +184,7 @@ public class HomeworkRepository : IHomeworkRepository
                 .OrderByDescending(h => h.AssignedAt ?? h.CreatedAt).ThenBy(h => h.Id)
                 .Skip((int)offset).Take(size)
                 .Select(h => new { h.Id, h.CreatedAt, AssignedAt = h.AssignedAt ?? h.CreatedAt, Members = new[] { h.Id } })
-                .ToListAsync()
+                .ToListAsync(cancellationToken)
             : await groups.OrderByDescending(g => g.Max(h => h.AssignedAt ?? h.CreatedAt))
                 // PostgreSQL 15 has no min(uuid). Fixed-width UUID text has the same order
                 // and uses a single aggregate instead of a correlated sort for every batch.
@@ -179,19 +196,19 @@ public class HomeworkRepository : IHomeworkRepository
                     CreatedAt = g.Max(h => h.CreatedAt),
                     AssignedAt = g.Max(h => h.AssignedAt ?? h.CreatedAt),
                     Members = g.Select(h => h.Id).ToArray()
-                }).ToListAsync();
+                }).ToListAsync(cancellationToken);
 
         var ids = pageGroups.Select(g => g.Id).ToArray();
         var rows = await query.Where(h => ids.Contains(h.Id)).Select(h => new
         {
             h.Id, h.StudentId, h.TeacherId, h.Subject, h.Title, h.HomeworkType, h.Status,
             h.GradingType, h.MaxScore, h.Deadline, h.BatchId, h.StartDate, h.PeriodDays
-        }).ToDictionaryAsync(h => h.Id);
+        }).ToDictionaryAsync(h => h.Id, cancellationToken);
         var normalIds = rows.Values.Where(h => h.HomeworkType == HomeworkTypeConstants.Normal).Select(h => h.Id).ToList();
         var periodicIds = pageGroups.Where(g => rows.GetValueOrDefault(g.Id)?.HomeworkType == HomeworkTypeConstants.PeriodicCheckIn)
             .SelectMany(g => g.Members).ToList();
-        var submissions = await GetSubmissionSummariesAsync(normalIds);
-        var checkIns = await GetCheckInSummariesAsync(periodicIds, studentId);
+        var submissions = await GetSubmissionSummariesAsync(normalIds, cancellationToken);
+        var checkIns = await GetCheckInSummariesAsync(periodicIds, studentId, cancellationToken);
 
         var items = new List<TeacherTaskSummaryModel>();
         foreach (var group in pageGroups)
@@ -223,7 +240,7 @@ public class HomeworkRepository : IHomeworkRepository
     }
 
     private async Task<Dictionary<Guid, (string? Thumbnail, SubmissionSummary Summary)>> GetSubmissionSummariesAsync(
-        List<Guid> homeworkIds)
+        List<Guid> homeworkIds, CancellationToken cancellationToken)
     {
         if (homeworkIds.Count == 0) return [];
         var details = await _dbContext.HomeworkDetails.AsNoTracking()
@@ -232,7 +249,7 @@ public class HomeworkRepository : IHomeworkRepository
             {
                 d.HomeworkId, d.ImagePaths, d.SubmissionComments, d.SubmittedAt,
                 GradeValue = d.GradeValue ?? d.Score, d.ReviewComments, d.ReviewedAt
-            }).ToListAsync();
+            }).ToListAsync(cancellationToken);
         return details.ToDictionary(d => d.HomeworkId, d => (
             d.ImagePaths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)),
             new SubmissionSummary(d.ImagePaths.Distinct().Count(), d.SubmissionComments, d.SubmittedAt,
@@ -240,7 +257,7 @@ public class HomeworkRepository : IHomeworkRepository
     }
 
     private async Task<Dictionary<Guid, (string? Thumbnail, int Days)>> GetCheckInSummariesAsync(
-        List<Guid> homeworkIds, string studentId)
+        List<Guid> homeworkIds, string studentId, CancellationToken cancellationToken)
     {
         if (homeworkIds.Count == 0) return [];
         var query = _dbContext.HomeworkDailySubmissions.AsNoTracking()

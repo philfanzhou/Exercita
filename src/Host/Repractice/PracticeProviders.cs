@@ -11,11 +11,15 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
     public bool LayoutEnabled => config["Repractice:CatalogLayoutKey"] is { Length: >= 32 } key &&
         !string.IsNullOrWhiteSpace(key) && key != config["Repractice:CatalogKey"];
 
+    /// <summary>Deadline for streaming one practice photo from Student to the client.</summary>
+    public TimeSpan PhotoCopyTimeout => config.GetValue<double?>("Repractice:PhotoCopyTimeoutSeconds")
+        is { } seconds && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+
     private string Required(string key) => config["Repractice:" + key] is { Length: > 0 } value
         ? value : throw new InvalidOperationException($"Missing Repractice:{key}");
 
     private async Task<HttpResponseMessage> CallAsync(string service, string path, object? body, CancellationToken ct,
-        bool writeLayout = false)
+        bool writeLayout = false, bool streamResponse = false)
     {
         using var client = clients.CreateClient("practice");
         using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post,
@@ -25,7 +29,8 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         else if (service == "Catalog" && writeLayout) request.Headers.Add("X-Worksheet-Layout", Required("CatalogLayoutKey"));
         else if (service == "Catalog") request.Headers.Add("X-Worksheet-Reader", Required("CatalogKey"));
         else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Required(service + "Key"));
-        var response = await client.SendAsync(request, ct);
+        var response = await client.SendAsync(request,
+            streamResponse ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
         if (response.IsSuccessStatusCode) return response;
         response.Dispose();
         throw new HttpRequestException("Repractice dependency rejected the request.");
@@ -88,6 +93,10 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         using var response = await CallAsync("Student", $"/api/oss/repractice/{paper.Id}/{paper.StudentId}/{part}", null, ct);
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
+
+    public Task<HttpResponseMessage> OpenPhotoAsync(Paper paper, Guid part, CancellationToken ct) =>
+        CallAsync("Student", $"/api/oss/repractice/{paper.Id}/{paper.StudentId}/{part}", null, ct,
+            streamResponse: true);
 
     public async Task RemoveAsync(JsonElement body, CancellationToken ct)
     {

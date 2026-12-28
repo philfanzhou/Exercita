@@ -24,7 +24,9 @@ public static class HomeworkAttachmentSchema
             student_id VARCHAR(36) NOT NULL,
             image_path TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL,
-            next_attempt_at TIMESTAMPTZ NULL
+            next_attempt_at TIMESTAMPTZ NULL,
+            claim_id UUID NULL,
+            lease_until TIMESTAMPTZ NULL
         );
         CREATE INDEX IF NOT EXISTS ix_homework_image_cleanup_next_attempt ON homework_image_cleanup(next_attempt_at, created_at);
         """;

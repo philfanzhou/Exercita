@@ -24,9 +24,10 @@ public partial class HomeworkDomainService
     private const int MaxScoreDecimalPlaces = 2;
 
     public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
-        string? reviewComments, decimal? gradeValue, int? expectedVersion = null)
+        string? reviewComments, decimal? gradeValue, int? expectedVersion = null,
+        CancellationToken cancellationToken = default)
     {
-        var homework = await _homework.GetByIdAsync(homeworkId);
+        var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
         if (!Guid.TryParse(reviewerId, out var reviewerGuid) || reviewerGuid == Guid.Empty)
             throw new HomeworkValidationException("HOMEWORK_FORBIDDEN", "无法识别批阅教师");
@@ -40,7 +41,7 @@ public partial class HomeworkDomainService
         NormalizeGrading(homework);
         ValidateGradeValue(homework, gradeValue);
 
-        var detail = await _details.GetByHomeworkIdAsync(homeworkId);
+        var detail = await _details.GetByHomeworkIdAsync(homeworkId, cancellationToken);
         if (detail == null)
             throw DetailNotFoundError();
 
@@ -75,11 +76,11 @@ public partial class HomeworkDomainService
                 detail.ReviewComments),
             CreatedAt = DateTimeOffset.UtcNow
         };
-        await _processLog.AddAsync(processLog);
+        await _processLog.AddAsync(processLog, cancellationToken);
 
-        await _details.UpdateAsync(detail);
-        await _homework.UpdateAsync(homework);
-        await _unitOfWork.SaveChangesAsync();
+        await _details.UpdateAsync(detail, cancellationToken);
+        await _homework.UpdateAsync(homework, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
         return true;
     }
 

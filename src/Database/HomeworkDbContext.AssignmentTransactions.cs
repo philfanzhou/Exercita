@@ -17,6 +17,27 @@ public partial class HomeworkDbContext
             $"SELECT pg_advisory_xact_lock(hashtextextended({id.ToString("D")}, 0))", ct);
     }
 
+    // Serialize the first daily check-in for one day so a double submit takes the overwrite path.
+    public async Task LockDailySubmissionAsync(Guid homeworkId, Guid studentId, DateOnly subDate,
+        CancellationToken ct = default)
+    {
+        if (!Database.IsNpgsql()) return;
+        _assignmentTransaction ??= await Database.BeginTransactionAsync(ct);
+        var key = $"daily:{homeworkId:D}:{studentId:D}:{subDate:yyyy-MM-dd}";
+        await Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
+    // Releases a pending assignment transaction when a caller aborts before SaveChanges.
+    public async Task RollbackAssignmentTransactionAsync()
+    {
+        var transaction = _assignmentTransaction;
+        _assignmentTransaction = null;
+        if (transaction == null) return;
+        try { await transaction.RollbackAsync(CancellationToken.None); }
+        finally { await transaction.DisposeAsync(); }
+    }
+
     public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         var transaction = _assignmentTransaction;

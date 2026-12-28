@@ -25,8 +25,18 @@ const int httpPort = 5009;
 const int studentServiceTimeoutSeconds = 10;
 const string defaultPostgreSqlPort = "5432";
 
+// 16 MiB admits a 10 MiB practice answer photo carried as base64 JSON (~13.3 MiB) plus its envelope.
+const long maxRequestBodySizeBytes = 16 * 1024 * 1024;
+// Bound concurrent sockets against socket exhaustion without throttling the portals' pooled
+// keep-alive connections; database concurrency is bounded by the Npgsql pool, not by this cap.
+const int maxConcurrentConnections = 1024;
+const int maxConcurrentUpgradedConnections = 16;
+
 builder.WebHost.ConfigureKestrel(options =>
 {
+    options.Limits.MaxRequestBodySize = maxRequestBodySizeBytes;
+    options.Limits.MaxConcurrentConnections = maxConcurrentConnections;
+    options.Limits.MaxConcurrentUpgradedConnections = maxConcurrentUpgradedConnections;
     options.ListenAnyIP(httpPort, listenOptions =>
     {
         listenOptions.Protocols = Microsoft.AspNetCore.Server.Kestrel.Core.HttpProtocols.Http1;

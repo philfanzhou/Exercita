@@ -65,7 +65,8 @@ public static class WorksheetEndpoints
     {
         var sheet = await db.Worksheets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id && w.TeacherId == teacherId &&
             w.StudentId == studentId && w.Subject == subject && w.ExpiresAt > DateTimeOffset.UtcNow && w.ByteLength > 0, ct);
-        return sheet == null ? Results.NotFound() : files.Download(sheet.ObjectKey);
+        return sheet == null ? Results.NotFound()
+            : files.Download(sheet.ObjectKey, entityTag: WorksheetFiles.EntityTag(sheet.Id, sheet.ByteLength));
     }
 
     private static async Task<IResult> PublicationStateAsync(Guid id, Guid teacherId, Guid studentId, int subject,
@@ -104,7 +105,7 @@ public static class WorksheetEndpoints
         try
         {
             // Both entities share the domain unit of work and the assignment transaction.
-            await service.CreateHomeworkAsync(homework, null, request.AssignmentInstructions, request.Attachments);
+            await service.CreateHomeworkAsync(homework, null, request.AssignmentInstructions, request.Attachments, ct);
         }
         catch (HomeworkValidationException e) { return HomeworkHttpResponse.BadRequest(e.ErrorCode, e.Message); }
         return HomeworkHttpResponse.Ok(new { homework_id = id });
@@ -115,6 +116,7 @@ public static class WorksheetEndpoints
     {
         var sheet = await db.Worksheets.AsNoTracking().SingleOrDefaultAsync(w => w.Id == id && w.StudentId == studentId &&
             w.PublicationHash != null && db.Homeworks.Any(h => h.Id == id && h.DeletedAt == null), ct);
-        return sheet == null ? Results.NotFound() : files.Download(sheet.ObjectKey, sheet.Title + ".pdf");
+        return sheet == null ? Results.NotFound()
+            : files.Download(sheet.ObjectKey, sheet.Title + ".pdf", WorksheetFiles.EntityTag(sheet.Id, sheet.ByteLength));
     }
 }

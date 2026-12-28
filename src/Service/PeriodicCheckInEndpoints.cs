@@ -34,7 +34,7 @@ public static class PeriodicCheckInEndpoints
 
     private static async Task<IResult> CreatePeriodicTask(
         [FromBody] CreatePeriodicTaskRequest request,
-        HomeworkDomainService service)
+        HomeworkDomainService service, CancellationToken ct)
     {
         if (!request.TeacherId.HasValue || request.TeacherId.Value == Guid.Empty)
             return BadRequestEnvelope("HOMEWORK_TEACHER_ID_REQUIRED", "Teacher ID is required");
@@ -48,7 +48,7 @@ public static class PeriodicCheckInEndpoints
                 request.Title,
                 request.PeriodDays,
                 request.StartDate,
-                request.AssignmentInstructions, request.Id, request.Attachments);
+                request.AssignmentInstructions, request.Id, request.Attachments, ct);
 
             return Results.Ok(new { homework_ids = homeworkIds.ConvertAll(id => id.ToString()) });
         }
@@ -59,11 +59,11 @@ public static class PeriodicCheckInEndpoints
     }
 
     private static async Task<IResult> GetCalendar(
-        Guid id, Guid studentId, HomeworkDomainService service)
+        Guid id, Guid studentId, HomeworkDomainService service, CancellationToken ct)
     {
         try
         {
-            var calendar = await service.GetCalendarAsync(id, studentId);
+            var calendar = await service.GetCalendarAsync(id, studentId, ct);
             return Results.Ok(calendar);
         }
         catch (HomeworkValidationException ex)
@@ -73,7 +73,7 @@ public static class PeriodicCheckInEndpoints
     }
 
     private static async Task<IResult> DailySubmit(
-        Guid id, [FromBody] DailySubmitRequest request, HomeworkDomainService service)
+        Guid id, [FromBody] DailySubmitRequest request, HomeworkDomainService service, CancellationToken ct)
     {
         if (request.ImagePaths == null || request.ImagePaths.Count == 0)
             return BadRequestEnvelope("HOMEWORK_IMAGE_OR_COMMENT_REQUIRED", "At least one image is required");
@@ -88,7 +88,7 @@ public static class PeriodicCheckInEndpoints
         try
         {
             var submission = await service.DailySubmitAsync(
-                id, request.StudentId, request.SubDate, request.ImagePaths, request.TimezoneOffsetMinutes);
+                id, request.StudentId, request.SubDate, request.ImagePaths, request.TimezoneOffsetMinutes, ct);
             return Results.Ok(new { success = true, data = submission });
         }
         catch (HomeworkValidationException ex)
@@ -98,14 +98,14 @@ public static class PeriodicCheckInEndpoints
     }
 
     private static async Task<IResult> GetStudentProgress(
-        Guid id, Guid studentId, HomeworkDomainService service)
+        Guid id, Guid studentId, HomeworkDomainService service, CancellationToken ct)
     {
         if (studentId == Guid.Empty)
             return BadRequestEnvelope("HOMEWORK_STUDENT_IDS_REQUIRED", "Student ID is required");
 
         try
         {
-            var progress = await service.GetStudentProgressAsync(id, studentId);
+            var progress = await service.GetStudentProgressAsync(id, studentId, ct);
             return Results.Ok(progress);
         }
         catch (HomeworkValidationException ex)
@@ -120,14 +120,14 @@ public static class PeriodicCheckInEndpoints
     /// own row is resolved inside the domain service.
     /// </summary>
     private static async Task<IResult> GetStudentCalendarForTeacher(
-        Guid id, Guid studentId, HomeworkDomainService service)
+        Guid id, Guid studentId, HomeworkDomainService service, CancellationToken ct)
     {
         if (studentId == Guid.Empty)
             return BadRequestEnvelope("HOMEWORK_STUDENT_IDS_REQUIRED", "Student ID is required");
 
         try
         {
-            var calendar = await service.GetStudentCalendarForTeacherAsync(id, studentId);
+            var calendar = await service.GetStudentCalendarForTeacherAsync(id, studentId, ct);
             return Results.Ok(calendar);
         }
         catch (HomeworkValidationException ex)

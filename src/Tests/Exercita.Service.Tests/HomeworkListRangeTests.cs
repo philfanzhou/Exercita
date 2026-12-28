@@ -143,7 +143,7 @@ public sealed class HomeworkListRangeTests
         var endpoint = typeof(NormalHttpEndpoints).GetMethod("ListAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
         var before = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1), TimeSpan.Zero);
         async Task<IResult> Invoke(DateTimeOffset? from) => await (Task<IResult>)endpoint.Invoke(null,
-            new object?[] { "student", 2, 0, 1, 20, from, before, service })!;
+            new object?[] { "student", 2, 0, 1, 20, from, before, service, CancellationToken.None })!;
         var invalid = await Invoke(null);
         ((IStatusCodeHttpResult)invalid).StatusCode.Should().Be(400);
         repository.VerifyNoOtherCalls();

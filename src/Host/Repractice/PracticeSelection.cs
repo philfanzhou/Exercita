@@ -23,9 +23,9 @@ public sealed partial class PracticeApi
     private async Task<IResult> SelectionAsync(string op)
     {
         var input = Body;
+        if (op is not ("book" or "add") && !scope.Subjects.Contains(input.Subject)) return Forbidden();
         if (op == "publish" && await Papers.AnyAsync(x => x.Id == input.Id && x.Owner == scope.Owner, token))
             return Ok(new { input.Id });
-        if (op is not ("book" or "add") && !scope.Subjects.Contains(input.Subject)) return Forbidden();
         // Layout edits can only retain/reorder IDs already present in the versioned list.
         // Recheck eligibility at preview and publication instead of resolving all images on every keystroke.
         if (op == "save")
@@ -39,8 +39,13 @@ public sealed partial class PracticeApi
             saved.Write(layout);
             return Ok(new { saved.Version });
         }
-        var sources = await providers.SourcesAsync(scope.StudentId, scope.Subjects, token);
-        var catalog = await providers.CatalogAsync(sources.Select(s => s.Key), token);
+        var sources = prefetchedSources;
+        var catalog = prefetchedCatalog;
+        if (sources == null || catalog == null)
+        {
+            sources = await providers.SourcesAsync(scope.StudentId, scope.Subjects, token);
+            catalog = await providers.CatalogAsync(sources.Select(s => s.Key), token);
+        }
         var originals = sources.Where(s => catalog.GetValueOrDefault(s.Key)?.Subject == s.Subject)
             .GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.ToArray());
         var lists = (await Lists.ToListAsync(token)).ToDictionary(d => d.Subject);

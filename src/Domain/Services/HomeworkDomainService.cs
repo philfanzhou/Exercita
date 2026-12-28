@@ -54,7 +54,7 @@ public partial class HomeworkDomainService
 
     public async Task<(HomeworkModel homework, HomeworkDetailModel detail)> CreateHomeworkAsync(
         HomeworkModel homework, List<string>? imagePaths, string? assignmentInstructions,
-        List<HomeworkAttachmentModel>? attachments = null)
+        List<HomeworkAttachmentModel>? attachments = null, CancellationToken cancellationToken = default)
     {
         if (homework.HomeworkType == HomeworkTypeConstants.VocabularyPlan)
             throw new HomeworkValidationException("HOMEWORK_VOCABULARY_RETIRED", "Vocabulary is a daily routine, not homework.");
@@ -68,7 +68,7 @@ public partial class HomeworkDomainService
         homework.CreatedAt = DateTimeOffset.UtcNow;
         homework.Status = (int)HomeworkStatus.Pending;
 
-        await _homework.AddAsync(homework);
+        await _homework.AddAsync(homework, cancellationToken);
 
         var detail = new HomeworkDetailModel
         {
@@ -77,9 +77,9 @@ public partial class HomeworkDomainService
             AssignmentInstructions = normalizedInstructions,
             ImagePaths = imagePaths ?? new List<string>()
         };
-        await _details.AddAsync(detail);
+        await _details.AddAsync(detail, cancellationToken);
         if (normalizedAttachments.Count > 0)
-            await AttachmentRepository.ReplaceAsync(homework, normalizedAttachments);
+            await AttachmentRepository.ReplaceAsync(homework, normalizedAttachments, cancellationToken);
 
         var processLog = new HomeworkProcessLogModel
         {
@@ -89,26 +89,27 @@ public partial class HomeworkDomainService
             Details = "Homework created",
             CreatedAt = DateTimeOffset.UtcNow
         };
-        await _processLog.AddAsync(processLog);
+        await _processLog.AddAsync(processLog, cancellationToken);
 
-        await _unitOfWork.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         return (homework, detail);
     }
 
-    public async Task<(HomeworkModel? homework, HomeworkDetailModel? detail)> GetHomeworkAsync(Guid id)
+    public async Task<(HomeworkModel? homework, HomeworkDetailModel? detail)> GetHomeworkAsync(Guid id,
+        CancellationToken cancellationToken = default)
     {
-        var homework = await _homework.GetByIdAsync(id);
+        var homework = await _homework.GetByIdAsync(id, cancellationToken);
         if (homework == null) return (null, null);
 
-        var detail = await _details.GetByHomeworkIdAsync(id);
+        var detail = await _details.GetByHomeworkIdNoTrackingAsync(id, cancellationToken);
         return (homework, detail);
     }
 
     public async Task<bool> SubmitHomeworkAsync(Guid homeworkId, string studentId,
-        List<string>? imagePaths, string? comments)
+        List<string>? imagePaths, string? comments, CancellationToken cancellationToken = default)
     {
-        var homework = await _homework.GetByIdAsync(homeworkId);
+        var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
         if (homework.StudentId != studentId) return false;
         if (homework.HomeworkType != HomeworkTypeConstants.Normal)
@@ -136,7 +137,7 @@ public partial class HomeworkDomainService
         if (normalizedPaths.Any(path => !path.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)))
             throw new HomeworkValidationException("HOMEWORK_INVALID_IMAGE_PATH", "作业图片路径无效");
 
-        var detail = await _details.GetByHomeworkIdAsync(homeworkId);
+        var detail = await _details.GetByHomeworkIdAsync(homeworkId, cancellationToken);
         if (detail == null)
             throw DetailNotFoundError();
 
@@ -159,7 +160,7 @@ public partial class HomeworkDomainService
         if (!string.IsNullOrWhiteSpace(comments))
             detail.SubmissionComments = comments.Trim();
         detail.SubmittedAt = submittedAt;
-        await _details.UpdateAsync(detail);
+        await _details.UpdateAsync(detail, cancellationToken);
 
         var processLog = new HomeworkProcessLogModel
         {
@@ -171,27 +172,29 @@ public partial class HomeworkDomainService
                 : "Homework submission updated",
             CreatedAt = DateTimeOffset.UtcNow
         };
-        await _processLog.AddAsync(processLog);
+        await _processLog.AddAsync(processLog, cancellationToken);
 
-        await _homework.UpdateAsync(homework);
-        await _unitOfWork.SaveChangesAsync();
+        await _homework.UpdateAsync(homework, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
         return true;
     }
 
     public async Task<(List<HomeworkModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetHomeworkListAsync(
         string studentId, int subject, int status, int page, int size,
-        DateTimeOffset? createdFrom = null, DateTimeOffset? createdBefore = null)
+        DateTimeOffset? createdFrom = null, DateTimeOffset? createdBefore = null,
+        CancellationToken cancellationToken = default)
     {
         page = Paging.NormalizePage(page);
         size = Paging.NormalizeSize(size, Paging.DefaultListSize);
 
         var range = HomeworkDateRange.Create(createdFrom, createdBefore);
         ValidatePageOffset(page, size);
-        return await _homework.GetListAsync(studentId, subject, status, page, size, range);
+        return await _homework.GetListAsync(studentId, subject, status, page, size, range, cancellationToken);
     }
 
     public async Task<(List<TeacherTaskSummaryModel> Items, int TotalCount, Dictionary<int, int> StatusCounts)> GetStudentTasksAsync(
-        string? studentId, int subject, int status, string? homeworkType, int page, int size)
+        string? studentId, int subject, int status, string? homeworkType, int page, int size,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(studentId))
             throw new HomeworkValidationException("HOMEWORK_STUDENT_IDS_REQUIRED", "请选择学生");
@@ -200,7 +203,7 @@ public partial class HomeworkDomainService
 
         ValidatePageOffset(page, size);
         return await _homework.GetStudentTasksAsync(
-            studentId.Trim(), subject, status, homeworkType, page, size);
+            studentId.Trim(), subject, status, homeworkType, page, size, cancellationToken);
     }
 
     private static void ValidatePageOffset(int page, int size)

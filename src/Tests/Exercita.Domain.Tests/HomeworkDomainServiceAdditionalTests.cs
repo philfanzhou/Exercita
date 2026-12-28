@@ -140,7 +140,7 @@ public class HomeworkDomainServiceAdditionalTests
         var detail = new HomeworkDetailModel { HomeworkId = homeworkId, Comments = "Some comments", ImagePaths = new List<string> { "1.jpg" } };
 
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
-        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync(detail);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdNoTrackingAsync(homeworkId)).ReturnsAsync(detail);
 
         var result = await _service.GetHomeworkAsync(homeworkId);
 
@@ -157,7 +157,7 @@ public class HomeworkDomainServiceAdditionalTests
         var homework = new HomeworkModel { Id = homeworkId, StudentId = "student-1" };
 
         _mockHomeworkRepo.Setup(x => x.GetByIdAsync(homeworkId)).ReturnsAsync(homework);
-        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(homeworkId)).ReturnsAsync((HomeworkDetailModel?)null);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdNoTrackingAsync(homeworkId)).ReturnsAsync((HomeworkDetailModel?)null);
 
         var result = await _service.GetHomeworkAsync(homeworkId);
 

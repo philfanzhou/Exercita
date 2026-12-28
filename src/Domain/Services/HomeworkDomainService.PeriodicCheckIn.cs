@@ -22,7 +22,8 @@ public partial class HomeworkDomainService
     public async Task<List<Guid>> CreatePeriodicTaskAsync(
         List<string> studentIds, Guid teacherId, int subject,
         string? title, int periodDays, DateOnly startDate, string? assignmentInstructions = null,
-        Guid? homeworkId = null, List<HomeworkAttachmentModel>? attachments = null)
+        Guid? homeworkId = null, List<HomeworkAttachmentModel>? attachments = null,
+        CancellationToken cancellationToken = default)
     {
         var distinctStudentIds = NormalizeStudentIds(studentIds);
         if (distinctStudentIds.Count == 0)
@@ -63,25 +64,26 @@ public partial class HomeworkDomainService
         };
 
         var normalizedAttachments = ValidateAttachments(homework, attachments);
-        await _homework.AddAsync(homework);
+        await _homework.AddAsync(homework, cancellationToken);
         if (normalizedAttachments.Count > 0)
-            await AttachmentRepository.ReplaceAsync(homework, normalizedAttachments);
+            await AttachmentRepository.ReplaceAsync(homework, normalizedAttachments, cancellationToken);
 
         _logger.LogInformation(
             "PeriodicCheckIn homework created: Id={HomeworkId}, Student={StudentId}, Teacher={TeacherId}, Batch={BatchId}, Days={PeriodDays}",
             homework.Id, studentId, teacherId, homework.BatchId, periodDays);
 
-        await _unitOfWork.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
         return new List<Guid> { homework.Id };
     }
 
-    public async Task<CalendarViewModel> GetCalendarAsync(Guid homeworkId, Guid studentId)
+    public async Task<CalendarViewModel> GetCalendarAsync(Guid homeworkId, Guid studentId,
+        CancellationToken cancellationToken = default)
     {
-        var homework = await GetCheckInAsync(homeworkId);
+        var homework = await GetCheckInAsync(homeworkId, cancellationToken);
 
         EnsureStudentOwnsTask(homework, studentId);
 
-        return await BuildCalendarAsync(homework, studentId);
+        return await BuildCalendarAsync(homework, studentId, cancellationToken);
     }
 
     /// <summary>
@@ -93,22 +95,23 @@ public partial class HomeworkDomainService
     /// requested student's own row is resolved within the batch before the calendar is built.
     /// </summary>
     public async Task<CalendarViewModel> GetStudentCalendarForTeacherAsync(
-        Guid homeworkId, Guid studentId)
+        Guid homeworkId, Guid studentId, CancellationToken cancellationToken = default)
     {
-        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId);
+        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId, cancellationToken);
         if (studentHomework == null)
             throw new HomeworkValidationException("HOMEWORK_NOT_FOUND", "Student is not assigned to this task");
 
-        return await BuildCalendarAsync(studentHomework, studentId);
+        return await BuildCalendarAsync(studentHomework, studentId, cancellationToken);
     }
 
     /// <summary>
     /// Builds the day-by-day view over a PeriodicCheckIn task window. Days without a submission
     /// are reported as absent so both the student and the teacher see the same window shape.
     /// </summary>
-    private async Task<CalendarViewModel> BuildCalendarAsync(HomeworkModel homework, Guid studentId)
+    private async Task<CalendarViewModel> BuildCalendarAsync(HomeworkModel homework, Guid studentId,
+        CancellationToken cancellationToken)
     {
-        var submissions = await _dailySubmissions.GetByHomeworkAndStudentAsync(homework.Id, studentId);
+        var submissions = await _dailySubmissions.GetByHomeworkAndStudentAsync(homework.Id, studentId, cancellationToken);
         var submissionMap = submissions.ToDictionary(s => s.SubDate);
 
         var startDate = homework.StartDate ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.Date);
@@ -146,9 +149,10 @@ public partial class HomeworkDomainService
     }
 
     public async Task<HomeworkDailySubmissionModel> DailySubmitAsync(
-        Guid homeworkId, Guid studentId, DateOnly subDate, List<string> imagePaths, int timezoneOffsetMinutes)
+        Guid homeworkId, Guid studentId, DateOnly subDate, List<string> imagePaths, int timezoneOffsetMinutes,
+        CancellationToken cancellationToken = default)
     {
-        var homework = await GetCheckInAsync(homeworkId);
+        var homework = await GetCheckInAsync(homeworkId, cancellationToken);
 
         EnsureStudentOwnsTask(homework, studentId);
 
@@ -171,7 +175,10 @@ public partial class HomeworkDomainService
         if (imagePaths.Any(path => !IsPromotedDailyImagePath(path, homeworkId, studentId)))
             throw new HomeworkValidationException("HOMEWORK_INVALID_IMAGE_PATH", "Check-in image path is invalid");
 
-        var existing = await _dailySubmissions.GetAsync(homeworkId, studentId, subDate);
+        // Serialize the first submit for one day so a double tap reads the committed row on retry
+        // and takes the idempotent overwrite path instead of hitting the unique index.
+        await _unitOfWork.LockDailySubmissionAsync(homeworkId, studentId, subDate, cancellationToken);
+        var existing = await _dailySubmissions.GetAsync(homeworkId, studentId, subDate, cancellationToken);
 
         if (existing != null)
         {
@@ -179,8 +186,8 @@ public partial class HomeworkDomainService
             existing.ImagePaths = imagePaths;
             existing.SubmittedAt = DateTimeOffset.UtcNow;
             existing.Status = SubmissionStatusConstants.Submitted;
-            await _dailySubmissions.UpdateAsync(existing);
-            await _unitOfWork.SaveChangesAsync();
+            await _dailySubmissions.UpdateAsync(existing, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             _logger.LogInformation(
                 "DailySubmit upsert: Homework={HomeworkId}, Student={StudentId}, Date={SubDate}",
@@ -200,17 +207,17 @@ public partial class HomeworkDomainService
             CreatedAt = DateTimeOffset.UtcNow
         };
 
-        await _dailySubmissions.AddAsync(submission);
+        await _dailySubmissions.AddAsync(submission, cancellationToken);
 
         // Update homework status to Submitted on first daily submit
         if (homework.Status == (int)HomeworkStatus.Pending)
         {
             homework.Status = (int)HomeworkStatus.Submitted;
             homework.UpdatedAt = DateTimeOffset.UtcNow;
-            await _homework.UpdateAsync(homework);
+            await _homework.UpdateAsync(homework, cancellationToken);
         }
 
-        await _unitOfWork.SaveChangesAsync();
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         _logger.LogInformation(
             "DailySubmit created: Homework={HomeworkId}, Student={StudentId}, Date={SubDate}",
@@ -219,22 +226,23 @@ public partial class HomeworkDomainService
     }
 
     public async Task<List<StudentProgressModel>> GetStudentProgressAsync(
-        Guid homeworkId, Guid studentId)
+        Guid homeworkId, Guid studentId, CancellationToken cancellationToken = default)
     {
-        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId);
+        var studentHomework = await FindStudentCheckInAsync(homeworkId, studentId, cancellationToken);
         if (studentHomework == null)
             throw new HomeworkValidationException("HOMEWORK_NOT_FOUND", "Homework not found");
 
         var submissions = await _dailySubmissions.GetByHomeworkAndStudentAsync(
-            studentHomework.Id, studentId);
+            studentHomework.Id, studentId, cancellationToken);
         return [SummarizeProgress(studentId, studentHomework.PeriodDays ?? 0, submissions)];
     }
 
-    private async Task<HomeworkModel?> FindStudentCheckInAsync(Guid homeworkId, Guid studentId)
+    private async Task<HomeworkModel?> FindStudentCheckInAsync(Guid homeworkId, Guid studentId,
+        CancellationToken cancellationToken)
     {
-        var homework = await GetCheckInAsync(homeworkId);
+        var homework = await GetCheckInAsync(homeworkId, cancellationToken);
         // The repository scopes legacy batches by creator and task configuration.
-        var siblings = await _homework.GetSiblingsByBatchAsync(homework);
+        var siblings = await _homework.GetSiblingsByBatchAsync(homework, cancellationToken);
         return siblings.FirstOrDefault(h =>
             Guid.TryParse(h.StudentId, out var siblingStudentId) && siblingStudentId == studentId);
     }
@@ -317,9 +325,9 @@ public partial class HomeworkDomainService
         }
     }
 
-    private async Task<HomeworkModel> GetCheckInAsync(Guid homeworkId)
+    private async Task<HomeworkModel> GetCheckInAsync(Guid homeworkId, CancellationToken cancellationToken)
     {
-        var homework = await _homework.GetByIdAsync(homeworkId);
+        var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null)
             throw new HomeworkValidationException("HOMEWORK_NOT_FOUND", "Homework not found");
 

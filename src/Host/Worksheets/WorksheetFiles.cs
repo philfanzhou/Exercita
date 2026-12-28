@@ -1,10 +1,11 @@
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Net.Http.Headers;
 
 namespace Exercita.Host.Worksheets;
 
-public sealed class WorksheetFiles : IDisposable
+public class WorksheetFiles : IDisposable
 {
     private readonly AmazonS3Client client;
     private readonly string bucket;
@@ -48,13 +49,29 @@ public sealed class WorksheetFiles : IDisposable
         return buffer.ToArray();
     }
 
-    public IResult Download(string key, string? fileName = null) =>
-        new WorksheetDownload(client, bucket, key, fileName, downloads);
+    // Strong validator for the immutable object written once per worksheet ID.
+    public static EntityTagHeaderValue EntityTag(Guid worksheetId, int byteLength) =>
+        new($"\"{worksheetId:N}-{byteLength}\"");
 
-    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName, SemaphoreSlim? slots) : IResult
+    public IResult Download(string key, string? fileName = null, EntityTagHeaderValue? entityTag = null) =>
+        new WorksheetDownload(client, bucket, key, fileName, entityTag, downloads);
+
+    private sealed class WorksheetDownload(IAmazonS3 storage, string bucketName, string objectKey, string? fileName,
+        EntityTagHeaderValue? entityTag, SemaphoreSlim? slots) : IResult
     {
         public async Task ExecuteAsync(HttpContext context)
         {
+            if (entityTag != null)
+            {
+                context.Response.Headers.ETag = entityTag.ToString();
+                context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
+                var ifNoneMatch = context.Request.GetTypedHeaders().IfNoneMatch;
+                if (ifNoneMatch.Any(tag => tag.Tag == "*" || tag.Tag == entityTag.Tag))
+                {
+                    context.Response.StatusCode = StatusCodes.Status304NotModified;
+                    return;
+                }
+            }
             var ct = context.RequestAborted;
             if (slots != null) await slots.WaitAsync(ct);
             try
@@ -67,7 +84,7 @@ public sealed class WorksheetFiles : IDisposable
         }
     }
 
-    public Task DeleteAsync(string key, CancellationToken ct) => client.DeleteObjectAsync(bucket, key, ct);
+    public virtual Task DeleteAsync(string key, CancellationToken ct) => client.DeleteObjectAsync(bucket, key, ct);
     public void Dispose()
     {
         downloads?.Dispose();

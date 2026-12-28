@@ -46,7 +46,7 @@ public class PeriodicCheckInEndpointsTests
     {
         var method = typeof(PeriodicCheckInEndpoints).GetMethod("DailySubmit",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { Guid.NewGuid(), req, svc })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { Guid.NewGuid(), req, svc, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeCreatePeriodic(
@@ -56,7 +56,7 @@ public class PeriodicCheckInEndpointsTests
         var method = typeof(PeriodicCheckInEndpoints).GetMethod(
             "CreatePeriodicTask",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { request, service })!)!;
+        return (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { request, service, CancellationToken.None })!)!;
     }
 
     private static async Task<IResult> InvokeGetStudentCalendarForTeacher(
@@ -68,7 +68,7 @@ public class PeriodicCheckInEndpointsTests
             "GetStudentCalendarForTeacher",
             BindingFlags.NonPublic | BindingFlags.Static)!;
         return (IResult)await ((Task<IResult>)method.Invoke(
-            null, new object[] { homeworkId, studentId, service })!)!;
+            null, new object[] { homeworkId, studentId, service, CancellationToken.None })!)!;
     }
 
     private static DateOnly Today(int offset = 0)
@@ -358,7 +358,7 @@ public class PeriodicCheckInEndpointsTests
 
         var method = typeof(PeriodicCheckInEndpoints).GetMethod("DailySubmit",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { homeworkId, req, _domainService })!)!;
+        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { homeworkId, req, _domainService, CancellationToken.None })!)!;
 
         // Should succeed (200) — passes input validation and domain processing.
         result.GetType().Name.Should().NotContain("BadRequest");
@@ -393,7 +393,7 @@ public class PeriodicCheckInEndpointsTests
 
         var method = typeof(PeriodicCheckInEndpoints).GetMethod("DailySubmit",
             BindingFlags.NonPublic | BindingFlags.Static)!;
-        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { homeworkId, req, _domainService })!)!;
+        var result = (IResult)await ((Task<IResult>)method.Invoke(null, new object[] { homeworkId, req, _domainService, CancellationToken.None })!)!;
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);

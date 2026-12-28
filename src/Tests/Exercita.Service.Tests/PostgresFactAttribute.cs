@@ -9,6 +9,6 @@ public sealed class PostgresFactAttribute : FactAttribute
     public PostgresFactAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable)))
-            Skip = $"Set {Variable} to an owned PostgreSQL 15 instance.";
+            Skip = $"Set {Variable} to an owned PostgreSQL instance.";
     }
 }
