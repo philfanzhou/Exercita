@@ -16,15 +16,20 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     public sealed record Input(Guid Id = default, int? Subject = null, DateOnly? SubmittedOn = null,
         string? Snapshot = null, int Position = 0, Guid PageToken = default, Answer[]? Answers = null,
         string? NoAnswersReason = null, Guid[]? PreviewTokens = null, string? Comment = null,
-        decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default);
+        decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
+        Guid? BasePreviewToken = null);
+    public sealed record Target(double X, double Y, double Width, double Height);
     public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
-        string? Hint = null, double? HintX = null, double? HintY = null);
+        string? Hint = null, double? HintX = null, double? HintY = null, Target? Target = null);
 
     private sealed record Page(int Position, string Hash);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
-        string? NoAnswersReason);
+        string? NoAnswersReason, Answer[] Answers, string ImageHash, Placement[] Placements);
+    private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
+        string[] Flags, int? DetailIndex);
     private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade);
-    private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example);
+    private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
+        int Width, int Height);
     internal static readonly string Skill = ReadResource("Skill");
     internal static readonly string Manifest = ReadResource("Manifest").Trim();
 
@@ -120,10 +125,14 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 throw new ReviewConflict("Unreadable original.");
             var hash = Convert.ToHexString(SHA256.HashData(image));
             if (page == null)
+            {
+                var size = await RenderAsync(new { action = "homework-review", image, measure = true }, ct);
                 return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash)),
+                    size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
                     previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
+            }
             if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
-            return await PreviewAsync(snapshot, position, image, input, ct);
+            return await PreviewAsync(snapshot, position, image, hash, input, ct);
         }
         if (operation == "validate")
         {
@@ -140,7 +149,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
             var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue);
             return Reply(new { validationToken = drafts.Put(snapshot, validation), comment, input.GradeValue,
-                pages = previews.Select(p => new { p.Position, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason }) });
+                pages = previews.Select(p => new { p.Position, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
+                    warnings = p.Placements.Where(m => m.Flags.Length > 0).Select(m => new { m.Ref, m.Flags }) }) });
         }
         if (operation != "submit") return Results.NotFound();
         var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);

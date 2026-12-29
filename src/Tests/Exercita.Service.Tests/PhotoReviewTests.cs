@@ -23,6 +23,11 @@ public sealed class PhotoReviewTests
         ValidateAnswers([a], null);
         ValidateAnswers([a with { Judgement = "unclear" }], null);
         ValidateAnswers([], "promptOnly");
+        var typo = a with { Judgement = "wrong", Hint = "Units", Target = new Target(.28, .52, .02, .03) };
+        ValidateAnswers([typo], null);
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Judgement = "missing" }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Target = new Target(.9, .9, .02, .01) }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo, a], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([a with { Hint = "great" }], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([a with { X = .95 }], null));
@@ -129,6 +134,19 @@ public sealed class PhotoReviewTests
             var input = start with { PageToken = page.GetProperty("pageToken").GetGuid(),
                 Answers = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web) };
             var preview = (await Run("preview", input)).GetProperty("data");
+            Assert.Equal(960, page.GetProperty("width").GetInt32());
+            Assert.Equal(2, preview.GetProperty("placements").GetArrayLength());
+            var first = preview.GetProperty("previewToken").GetGuid();
+            if (i == 1)
+            {
+                var change = input.Answers![1] with { Hint = "Subtract", Target = new Target(.47, .68, .01, .04) };
+                var patch = input with { BasePreviewToken = first, Answers = [change] };
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", patch with { Answers = [change with { Ref = "unknown" }] }));
+                preview = (await Run("preview", patch)).GetProperty("data");
+                Assert.Equal(1, preview.GetProperty("checks").GetInt32());
+                Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", patch));
+            }
             tokens.Add(preview.GetProperty("previewToken").GetGuid());
         }
         var ready = start with { PreviewTokens = tokens.ToArray(), Comment = "Check subtraction." };

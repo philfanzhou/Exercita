@@ -93,7 +93,7 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/philfanzhou/exercita:buildcache
 
       - name: Verify PDF pagination and QR codes in the release image
-        run: docker run --rm --network none --entrypoint node exercita:ci --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs
+        run: docker run --rm --network none --entrypoint node exercita:ci --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs /app/renderer/review.test.cjs
 
       - name: Start the built image and check HTTP readiness
         env:
