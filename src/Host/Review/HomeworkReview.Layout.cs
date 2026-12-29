@@ -5,7 +5,7 @@ namespace Exercita.Host.PhotoReviews;
 public sealed partial class HomeworkReview
 {
     // A preview token certifies the actual editable strokes, not just the expected totals.
-    private static void VerifyLayout(Rendered render, Answer[] answers)
+    private static void VerifyLayout(Rendered render, Answer[] answers, Dictionary<string, Geometry> geometry, double aspect)
     {
         static double X(JsonElement p) => p.GetProperty("x").GetDouble();
         static double Y(JsonElement p) => p.GetProperty("y").GetDouble();
@@ -19,7 +19,7 @@ public sealed partial class HomeworkReview
             .ToLookup(mark => mark.GetProperty("batchId").GetGuid());
         var expected = answers.Where(a => a.Judgement != "unclear").ToDictionary(a => a.Ref);
         var ids = new HashSet<Guid>();
-        Require(render.Aspect > 0 && groups.Count == expected.Count && render.Placements.Length == expected.Count);
+        Require(Near(render.Aspect, aspect) && render.Aspect > 0 && groups.Count == expected.Count && render.Placements.Length == expected.Count);
         foreach (var p in render.Placements)
         {
             Require(ids.Add(p.BatchId) && expected.ContainsKey(p.Ref) && p.Size is >= .006 and <= .0221);
@@ -27,9 +27,16 @@ public sealed partial class HomeworkReview
             expected.Remove(p.Ref);
             var marks = groups[p.BatchId].ToArray();
             var types = marks.Select(m => m.GetProperty("type").GetString()).ToArray();
-            var t = a.Target ?? new Target(a.X, a.Y, a.Width, a.Height);
+            var targets = geometry[p.Ref].Boxes;
+            Require(p.ResolvedTargets != null && p.ResolvedTargets.SequenceEqual(targets));
+            var t = targets.FirstOrDefault() ?? new Target(a.X, a.Y, a.Width, a.Height);
             var circle = p.Flags.Contains("circle");
-            Require(circle == (a.Target != null));
+            Require(circle == (targets.Length != 0));
+            if (Spots(a).FirstOrDefault()?.Anchor != null || a.TargetKind == "insertion")
+            {
+                var radius = p.Size * .49 / aspect;
+                Require(p.Y + radius <= t.Y || p.Y - radius >= t.Y + t.Height);
+            }
             if (!circle)
             {
                 Require(p.Y >= t.Y && p.Y <= t.Y + t.Height &&
@@ -42,7 +49,7 @@ public sealed partial class HomeworkReview
                 Require(!circle && types is ["check"] && Near(X(marks[0]), p.X) && Near(Y(marks[0]), p.Y));
                 continue;
             }
-            Require(circle ? types is ["pen", "pen", "pen", "text"] : types is ["pen", "pen", "text"]);
+            Require(types.Length == 3 + targets.Length && types[^1] == "text" && types.Take(types.Length - 1).All(m => m == "pen"));
             var text = marks[^1].GetProperty("text").GetString()?.Replace("\n", "");
             Require(text == a.Hint!.Trim() || text == a.Ref + " " + a.Hint.Trim());
             for (var i = 0; i < 2; i++)
@@ -54,16 +61,22 @@ public sealed partial class HomeworkReview
                     && Near(Y(points[0]), p.Y - dy) && Near(Y(points[1]), p.Y + dy));
             }
             if (!circle) continue;
-            var ring = marks[2].GetProperty("points").EnumerateArray().ToArray();
+            Require(p.X >= t.X - .03 && p.X <= t.X + t.Width + .03 &&
+                p.Y >= t.Y - .03 / render.Aspect && p.Y <= t.Y + t.Height + .03 / render.Aspect);
+            for (var i = 0; i < targets.Length; i++)
+                VerifyRing(marks[2 + i], targets[i], aspect);
+        }
+
+        static void VerifyRing(JsonElement mark, Target t, double aspect)
+        {
+            var ring = mark.GetProperty("points").EnumerateArray().ToArray();
             Require(ring.Length == 41 && Near(X(ring[0]), X(ring[^1])) && Near(Y(ring[0]), Y(ring[^1])));
             const double dx = .00401;
-            var dyMax = dx / render.Aspect;
+            var dyMax = dx / aspect;
             Require(ring.All(point => X(point) >= t.X - dx && X(point) <= t.X + t.Width + dx &&
                 Y(point) >= t.Y - dyMax && Y(point) <= t.Y + t.Height + dyMax));
             Require(ring.Min(X) <= t.X + .00001 && ring.Max(X) >= t.X + t.Width - .00001 &&
                 ring.Min(Y) <= t.Y + .00001 && ring.Max(Y) >= t.Y + t.Height - .00001);
-            Require(p.X >= t.X - .03 && p.X <= t.X + t.Width + .03 &&
-                p.Y >= t.Y - .03 / render.Aspect && p.Y <= t.Y + t.Height + .03 / render.Aspect);
         }
     }
 }

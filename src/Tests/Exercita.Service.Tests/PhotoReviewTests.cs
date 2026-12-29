@@ -25,6 +25,13 @@ public sealed class PhotoReviewTests
         ValidateAnswers([], "promptOnly");
         var typo = a with { Judgement = "wrong", Hint = "Units", Target = new Target(.28, .52, .02, .03) };
         ValidateAnswers([typo], null);
+        var gap = typo with { Judgement = "incomplete", Target = null, Anchor = typo.Target, Relation = "before" };
+        ValidateAnswers([gap], null);
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([gap with { Relation = null }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([gap with { Target = typo.Target }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([gap with { Targets = [] }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([gap with { Relation = "left" }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([gap with { Judgement = "wrong" }], null));
         ValidateAnswers([typo with { TargetKind = "word", Hint = new string('x', 60) }], null);
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { TargetKind = "insertion" }], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Hint = new string('x', 61) }], null));
@@ -151,6 +158,22 @@ public sealed class PhotoReviewTests
                 Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
                 await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", patch));
             }
+            if (i == 2)
+            {
+                var group = input.Answers![1] with
+                {
+                    Judgement = "incomplete", TargetKind = "insertion", Target = null,
+                    Targets = [new(Anchor: new Target(.439, .67, .017, .04), Relation: "above"),
+                               new(Anchor: new Target(.478, .68, .02, .06), Relation: "after")]
+                };
+                var patch = input with { BasePreviewToken = first, Answers = [group] };
+                var result = await Run("preview", patch);
+                preview = result.GetProperty("data");
+                var placement = preview.GetProperty("placements")[1];
+                Assert.Equal(2, placement.GetProperty("resolvedTargets").GetArrayLength());
+                Assert.Contains("expanded", placement.GetProperty("flags").EnumerateArray().Select(f => f.GetString()));
+                Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
+            }
             tokens.Add(preview.GetProperty("previewToken").GetGuid());
         }
         var ready = start with { PreviewTokens = tokens.ToArray(), Comment = "Check subtraction." };
@@ -166,6 +189,8 @@ public sealed class PhotoReviewTests
         Assert.True(receipt.GetProperty("verified").GetBoolean());
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1->>'correction' = '4'"));
+        Assert.Equal(1L, await database.ScalarAsync<long>(
+            "SELECT COUNT(*) FROM homework_annotation WHERE jsonb_array_length(document_json->'reviewEvidence'->1->'resolvedTargets') = 2"));
         Assert.Equal(3, await database.ScalarAsync<int>("SELECT status FROM homework"));
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", publish));
     }

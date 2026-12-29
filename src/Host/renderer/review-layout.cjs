@@ -44,20 +44,29 @@ function inkMap(canvas, H) {
 function regions(answers, H) {
   const refs = new Set()
   const box = a => ({ x: a.x * W, y: a.y * H, w: a.width * W, h: a.height * H })
-  const rows = answers.map(a => {
+  const rows = answers.flatMap(a => {
     const b = box(a)
     if (!a.ref.trim() || refs.has(a.ref) || !fits(b, H) || b.w < 3 || b.h < .003 * H ||
         b.w > 1000 || b.h > .45 * H) throw Error('Use unique refs and tight, in-bounds answer boxes.')
     refs.add(a.ref)
-    const t = a.target ? box(a.target) : b
-    if (a.target && (t.w <= 0 || t.h <= 0 || t.x < b.x - .01 || t.y < b.y - .01 ||
-        right(t) > right(b) + .01 || bottom(t) > bottom(b) + .01))
-      throw Error('Keep target inside answer ' + a.ref + '.')
-    const pad = Math.min(4, t.w * .15, t.h * .2)
-    const ring = a.target ? { x: Math.max(0, t.x - pad), y: Math.max(0, t.y - pad),
-      w: Math.min(W, right(t) + pad) - Math.max(0, t.x - pad),
-      h: Math.min(H, bottom(t) + pad) - Math.max(0, t.y - pad) } : null
-    return { a, t, ring }
+    const locations = a.resolvedTargets || (a.target ? [a.target] : [])
+    if (!locations.length) return [{ a, t: b }]
+    return locations.map((location, index) => {
+      const t = box(location)
+      const spec = a.targets?.[index] || a
+      const insertion = !!spec.anchor || a.targetKind === 'insertion'
+      const slack = a.expanded ? 2.01 : .01
+      if (!fits(t, H) || t.w <= 0 || t.h <= 0 || (!spec.anchor &&
+          (t.x < b.x - slack || t.y < b.y - slack || right(t) > right(b) + slack || bottom(t) > bottom(b) + slack)))
+        throw Error('Keep target inside answer ' + a.ref + '.')
+      const pad = Math.min(insertion ? 1 : 4, t.w * .15, t.h * .2)
+      const ring = { x: Math.max(0, t.x - pad), y: Math.max(0, t.y - pad),
+        w: Math.min(W, right(t) + pad) - Math.max(0, t.x - pad),
+        h: Math.min(H, bottom(t) + pad) - Math.max(0, t.y - pad) }
+      // Reserve the neighbors of a gap, not all ink on the page.
+      const guard = insertion ? { x: t.x - 18, y: t.y, w: t.w + 36, h: t.h } : null
+      return { a, t, ring, index, insertion, guard, anchor: spec.anchor && box(spec.anchor), relation: spec.relation }
+    })
   }).sort((a, b) => a.t.y - b.t.y || a.t.x - b.t.x)
   for (const item of rows) {
     for (const row of rows) {
@@ -75,10 +84,13 @@ function regions(answers, H) {
       const dy = Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y)
       if ((dx > Math.min(4, Math.min(a.w, b.w) * .12) &&
            dy > Math.min(4, Math.min(a.h, b.h) * .12)) ||
-          item.a.target || row.a.target)
+          item.ring || row.ring)
         throw Error('Separate overlapping answer boxes: ' + item.a.ref + ', ' + row.a.ref + '.')
       item.sharedEdge = true
     }
+  }
+  for (const row of rows.filter(r => r.index === 0)) {
+    row.rings = rows.filter(r => r.a === row.a).sort((u, v) => u.index - v.index).map(r => r.ring)
   }
   return rows
 }
@@ -91,11 +103,12 @@ function alternatives(item, rows, H, ink) {
   const check = a.judgement === 'correct'
   const options = []
   const edge = ring || t
-  const radius = Math.min(check ? 10 : 11, blank ? t.w / 2 : Infinity, Math.max(5, t.h * (check ? .40 : .46)))
+  const radius = Math.min(item.insertion ? 8 : check ? 10 : 11, blank ? t.w / 2 : Infinity, Math.max(5, t.h * (check ? .40 : .46)))
   const others = rows.filter(o => o !== item)
   function add(x, y, r, cost) {
     const rect = square(x, y, r)
     if (!fits(rect, H) || others.some(o => overlaps(rect, o.ring || o.t))) return
+    if (rows.some(o => o.anchor && overlaps(rect, o.anchor))) return
     if (!ring && others.some(o => distance(rect, o.t) + 1 < distance(rect, t))) return
     const density = ink(rect)
     options.push({ rect, density, score: density * .28 + cost + (radius - r) * .018 })
@@ -104,6 +117,18 @@ function alternatives(item, rows, H, ink) {
     if (r < 3) continue
     if (blank) {
       add(midX(t), midY(t), r, 0)
+      continue
+    }
+    if (item.insertion) {
+      // A lateral cross would strike through the correct word or operator.
+      const below = item.relation === 'below'
+      for (const dx of [0, -9, 9, -18, 18]) {
+        for (const gap of [2, 8, 14]) {
+          const penalty = Math.abs(dx) * .014 + (gap - 2) * .009
+          add(midX(edge) + dx, edge.y - gap - r, r, penalty + (below ? .18 : 0))
+          add(midX(edge) + dx, bottom(edge) + gap + r, r, penalty + (below ? 0 : .045))
+        }
+      }
       continue
     }
     for (const dy of [0, -Math.min(4, t.h * .25), Math.min(4, t.h * .25)]) {
@@ -227,7 +252,7 @@ function layout(canvas, answers, preferred) {
   const ctx = canvas.getContext('2d')
   const rows = regions(answers, H)
   const ink = inkMap(canvas, H)
-  const active = rows.filter(row => row.a.judgement !== 'unclear')
+  const active = rows.filter(row => !row.index && row.a.judgement !== 'unclear')
   const checks = active.filter(row => row.a.judgement === 'correct')
   const errors = active.filter(row => row.a.judgement !== 'correct')
   const occupied = []
@@ -259,11 +284,20 @@ function layout(canvas, answers, preferred) {
     }
     if (failures.length) throw Error('No room for hints near ' + failures.join(', ') + '. Shorten these hints.')
   }
-  const blocks = [...occupied]
-  notes(blocks)
-  try { reserve(checks, blocks) } catch {
+  const guards = rows.flatMap(r => [r.guard, r.anchor]).filter(Boolean)
+  function arrange(base) {
+    const blocks = [...base, ...guards]
+    try { notes(blocks) } catch (error) {
+      if (!guards.length || !error.message.startsWith('No room')) throw error
+      notes(base)
+      return base
+    }
+    return blocks
+  }
+  const arranged = arrange([...occupied])
+  try { reserve(checks, arranged) } catch {
     checks.forEach((row, i) => { row.symbol = saved[i] })
-    notes([...occupied, ...backup])
+    arrange([...occupied, ...backup])
   }
   return { active, H }
 }
