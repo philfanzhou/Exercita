@@ -36,13 +36,13 @@ function annotate(canvas, answers, placements = [], preferred = []) {
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.textBaseline = 'top'
-  for (const { a, symbol, note } of active) {
+  for (const { a, symbol, note, sharedEdge } of active) {
     const { rect, leader } = symbol
     const r = rect.w / 2
     const x = rect.x + r, y = rect.y + r
     const batchId = randomUUID()
     const base = { batchId, color, width: r * .255 / 1000, createdAt }
-    const flags = []
+    const flags = sharedEdge ? ['sharedEdge'] : []
     if (symbol.density > .105) flags.push('nearInk')
     if (leader) flags.push('pointer')
     if (note?.remote) flags.push('labelWithRef')
