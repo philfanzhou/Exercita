@@ -142,3 +142,28 @@ test('dense sloping rows have predictable ownership for small box variations', (
     }
   }
 })
+
+test('small edge overlaps preserve both boxes but larger overlaps and shared targets fail', () => {
+  const adjacent = { ...bc, x: miss.x, y: miss.y + miss.height - .0015 }
+  const { placements } = plan([miss, adjacent])
+  assert.ok(placements.every(p => p.flags.includes('sharedEdge')))
+  assert.ok(placements[1].x > adjacent.x + adjacent.width || placements[1].x < adjacent.x)
+  assert.throws(() => plan([miss, { ...adjacent, y: miss.y + .012 }]), /overlapping/)
+  const target = { x: adjacent.x, y: adjacent.y, width: .01, height: .005 }
+  assert.throws(() => plan([miss, { ...adjacent, target }]), /overlapping/)
+})
+
+test('stacked labels avoid the neighboring answer row', () => {
+  const c = sheet()
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = 'black'
+  ctx.fillRect(450, 242, 540, 45)
+  const { placements, marks } = plan([miss, { ...bc, judgement: 'missing', hint: 'Check the equation' }], c)
+  for (const p of placements) {
+    const label = marks.find(m => m.type === 'text' && m.batchId === p.batchId)
+    const y = label.y * c.height + label.fontSize * c.width * .69
+    const other = placements.find(q => q !== p)
+    assert.ok(Math.abs(y - other.y * c.height) >= label.fontSize * c.width ||
+      Math.abs(y - p.y * c.height) <= Math.abs(y - other.y * c.height))
+  }
+})

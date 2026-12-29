@@ -56,7 +56,19 @@ function regions(answers, H) {
     return { a, b, t }
   }).sort((a, b) => a.b.y - b.b.y || a.b.x - b.b.x)
   for (const item of rows) {
-    if (rows.some(r => r !== item && overlaps(item.b, r.b))) throw Error('Separate overlapping answer boxes.')
+    for (const row of rows) {
+      if (row === item || !overlaps(item.b, row.b)) continue
+      const a = item.b, b = row.b
+      // Independent crops of consecutive lines can share a thin strip of
+      // whitespace. Both boxes remain fully reserved, including that strip.
+      const dx = Math.min(right(a), right(b)) - Math.max(a.x, b.x)
+      const dy = Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y)
+      if ((dx > Math.min(4, Math.min(a.w, b.w) * .12) &&
+           dy > Math.min(4, Math.min(a.h, b.h) * .12)) ||
+          (item.a.target && overlaps(item.t, b)))
+        throw Error('Separate overlapping answer boxes: ' + item.a.ref + ', ' + row.a.ref + '.')
+      item.sharedEdge = true
+    }
   }
   return rows
 }
@@ -181,14 +193,17 @@ function label(item, ctx, occupied, H, ink, crosses) {
       const dy = Math.abs(midY(b) - y)
       const cost = dx + dy * 1.6
       if (best && best.score < cost / 1500) return
-      const remote = !manual && (dy > 22 || dx > 72 ||
+      const remote = !manual && (dy > 28 || dx > 90 || (dy > 20 && dx > 45) ||
         crosses.some(other => other !== item && distance(b, other.symbol.rect) <= distance(b, s) + 6))
       if (remote) {
         b.w = long
         if (b.x < x) b.x -= long - short
       }
       if (!fits(b, H) || occupied.some(o => overlaps(b, o))) return
-      if (remote && Math.abs(midY(b) - y) < 45 && Math.abs(midY(b) - y) > 15 && dx > 50) return
+      if (!manual && dy > 16 && crosses.some(other => other !== item &&
+        Math.abs(midY(other.symbol.rect) - midY(b)) < dy &&
+        Math.abs(midY(other.symbol.rect) - midY(b)) < height &&
+        Math.abs(midX(other.symbol.rect) - x) < 240 && distance(other.symbol.rect, b) < 360)) return
       // Don't reverse the reading order of stacked labels in one column.
       if (!manual && crosses.some(other => other.note && other !== item &&
         Math.abs(midY(other.symbol.rect) - y) > 18 &&
@@ -197,7 +212,7 @@ function label(item, ctx, occupied, H, ink, crosses) {
         (midY(other.symbol.rect) - y) * (midY(other.note.rect) - midY(b)) < 0)) return
       const density = ink(b)
       const margin = ink({ x: b.x - 3, y: b.y - 4, w: b.w + 6, h: b.h + 8 })
-      const score = cost / 1500 + density * 7 + margin * 1.65 + Math.min(dy, 55) / 850 + (remote ? .034 : 0) + (21 - size) * .012
+      const score = cost / 1500 + density * 7 + margin * 2.7 + Math.min(dy, 55) / 1050 + (remote ? .034 : 0) + (21 - size) * .012
       if (!best || score < best.score)
         best = { rect: b, score, size, text: remote ? prefix + text : text, remote, density }
     }
