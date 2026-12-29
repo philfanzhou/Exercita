@@ -18,13 +18,22 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         string? NoAnswersReason = null, Guid[]? PreviewTokens = null, string? Comment = null,
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
         Guid? BasePreviewToken = null, Guid? BaseEditToken = null, string[]? RemoveRefs = null,
-        string[]? AddRefs = null, string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null);
+        string[]? AddRefs = null, string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
+        Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null, bool CheckOnly = false)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Observation[]? Excluded { get; internal init; }
+    }
     public sealed record Target(double X, double Y, double Width, double Height);
     public sealed record Spot(Target? Target = null, Target? Anchor = null, string? Relation = null);
-    public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
+    public sealed record Answer(string Ref, string Judgement, double X = 0, double Y = 0, double Width = 0, double Height = 0,
         string? Hint = null, double? HintX = null, double? HintY = null, Target? Target = null,
         string? TargetKind = null, string? TargetText = null, string? Correction = null, string? Reason = null,
-        Target? Anchor = null, string? Relation = null, Spot[]? Targets = null);
+        Target? Anchor = null, string? Relation = null, Spot[]? Targets = null, Basis? Basis = null, string? Follows = null)
+    {
+        [System.Text.Json.Serialization.JsonInclude]
+        public Proof? Evidence { get; internal init; }
+    }
 
     private sealed record Page(int Position, string Hash, int Width, int Height);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
@@ -130,7 +139,12 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             var sample = await RenderAsync(new { action = "homework-review", example = true }, ct);
             return Reply(new
             {
-                skill = Skill, manifest = Manifest, sample.Example, snapshot, homework.Id, homework.Subject, homework.Title,
+                skill = Skill, manifest = Manifest, sample.Example,
+                reviewPolicy = new { version = "review-2", visual = VisualReading.Version,
+                    assignmentVersion = homework.AssignmentVersion, pageOrder = "submission",
+                    scopes = new[] { "required", "attempted", "excluded", "uncertain" },
+                    material = new { homework.Title, instructions = homework.AssignmentInstructions ?? detail.AssignmentInstructions,
+                        detail.SubmissionComments, pages = paths.Count } }, snapshot, homework.Id, homework.Subject, homework.Title,
                 homework.Status, instructions = homework.AssignmentInstructions ?? detail.AssignmentInstructions,
                 gradingType = homework.GradingType ?? "Points",
                 maximum = homework.GradingType switch { "CommentOnly" => (decimal?)null, "Percentage" => 100m,
@@ -140,9 +154,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             }, sample.Images);
         }
         if (snapshot != input.Snapshot) throw new ReviewConflict("Submission changed. Reload review context.");
-        if (operation is "page" or "preview")
+        if (operation is "page" or "preview" or "prepare")
         {
-            var page = operation == "preview" ? drafts.Get<Page>(input.PageToken, snapshot) : null;
+            var page = operation != "page" ? drafts.Get<Page>(input.PageToken, snapshot) : null;
             var position = page?.Position ?? input.Position;
             if (position < 1 || position > paths.Count) throw new ReviewConflict("Invalid page.");
             var path = paths[position - 1];
@@ -154,12 +168,24 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             var hash = Convert.ToHexString(SHA256.HashData(image));
             if (page == null)
             {
-                var size = await RenderAsync(new { action = "homework-review", image, measure = true }, ct);
+                if (input.Crop != null && !ValidBox(input.Crop)) throw new ReviewConflict("Invalid crop.");
+                var size = await RenderAsync(new { action = "homework-review", image, measure = true, input.Crop }, ct);
+                if (input.Crop != null)
+                    return Reply(new { position, input.Crop, size.Width, size.Height,
+                        coordinates = "map local fractions through crop to upright page" }, size.Images);
                 return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height)),
                     size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
                     previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
             }
             if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
+            if (operation == "prepare" || input.Readings != null || input.DraftToken != null || input.CheckOnly)
+            {
+                var result = Prepare(operation, snapshot, input, page, paths.Count);
+                if (result.Reply != null) return result.Reply;
+                input = result.Input;
+            }
+            else if (input.Answers?.Any(a => a?.Basis != null || a?.Follows != null) == true)
+                throw new ReviewConflict("Supply readings or draftToken with evidence.");
             return await PreviewAsync(snapshot, position, image, hash, page, input,
                 saved[position - 1], pages[position - 1].editToken, bindings[position - 1], ct);
         }

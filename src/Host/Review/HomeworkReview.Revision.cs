@@ -62,6 +62,8 @@ public sealed partial class HomeworkReview
             !updates.Keys.Except(existing).ToHashSet().SetEquals(added) ||
             removed.Any(r => !existing.Contains(r) || updates.ContainsKey(r)))
             throw new ReviewConflict("Use intact evidence, existing refs and explicit addRefs/removeRefs.");
+        if (prior.Answers.Any(a => a.Evidence != null && updates.TryGetValue(a.Ref, out var update) && update.Evidence == null))
+            throw new ReviewConflict("Re-prepare edited evidence before replacing its decision.");
         var result = prior.Answers.Where(a => !removed.Contains(a.Ref))
             .Select(a => updates.GetValueOrDefault(a.Ref, a)).Concat(added.Select(r => updates[r])).ToArray();
         ValidateAnswers(result, input.NoAnswersReason);
@@ -102,6 +104,15 @@ public sealed partial class HomeworkReview
         }
         var pages = merged.Select((p, i) => p ??
             throw new ReviewConflict($"Page {i + 1} needs a preview.")).ToArray();
+        foreach (var proof in pages.SelectMany(p => p.Answers).Select(a => a.Evidence).OfType<Proof>())
+        {
+            foreach (var source in proof.Consequences.SelectMany(c => c.Position.Material).Concat(proof.Position.Material))
+            {
+                if (source.Position < 1 || source.Position > pages.Length ||
+                    pages[source.Position - 1].ImageHash != source.Hash)
+                    throw new ReviewConflict("Referenced material changed. Review dependent responses again.");
+            }
+        }
         if (pages.All(p => p.Checks + p.Crosses == 0 && p.Complete))
             throw new ReviewConflict("No gradable answer positions. Do not publish a comment alone.");
         return pages;
