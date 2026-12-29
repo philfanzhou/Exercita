@@ -13,3 +13,7 @@
 | `created_at` / `updated_at` | TIMESTAMPTZ | 创建与更新时间 |
 
 学生原图仍由 `homework_detail.image_paths` 主责。服务不保存 Revision 列表、保存次数或批改渲染图路径。
+
+### Photo review evidence
+
+The optional v1 document property `reviewEvidence` contains one item per reviewed answer, with ref, judgement, normalized answer and target coordinates, optional targetKind, targetText, reason, correction, hint and the editable batchId. Unclear entries have no batch. This is part of the existing document and may be returned to its readers. Include only educational content suitable for those readers. The viewer draws marks only. Ordinary editor saves cannot introduce evidence. They retain server-issued entries for identical mark groups and invalidate edited, removed or unbound entries. A new verified review replaces the document. No schema migration or historical backfill is required.

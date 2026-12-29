@@ -7,9 +7,11 @@ test('shows original and overlay with an editable check and a two-stroke red X p
   assert.equal(images.length, 2)
   assert.notEqual(images[0], images[1])
   assert.equal(document.version, 1)
-  const [check, a, b, hint] = document.marks
-  assert.deepEqual(document.marks.map(m => m.type), ['check', 'pen', 'pen', 'text'])
+  const [check, a, b, circle, hint] = document.marks
+  assert.deepEqual(document.marks.map(m => m.type), ['check', 'pen', 'pen', 'pen', 'text'])
   assert.equal(check.text, undefined)
+  assert.equal(circle.batchId, b.batchId)
+  assert.deepEqual(circle.points[0], circle.points.at(-1))
   assert.equal(a.color, '#d5222b')
   assert.equal(a.batchId, b.batchId)
   assert.equal(hint.batchId, b.batchId)
@@ -27,7 +29,8 @@ test('protects adjacent answers and does not mark unclear answers', async () => 
   const { document } = await render({ image, answers: [unclear] })
   assert.equal(document.marks.length, 0)
   await assert.rejects(render({ image, answers: [a, { ...a, ref: 'different' }] }), /overlap/)
-  await assert.rejects(render({ image, answers: [{ ...b, hintX: b.x, hintY: b.y }] }), /reposition/)
+  const fallback = await render({ image, answers: [{ ...b, hintX: b.x, hintY: b.y }] })
+  assert.notEqual(fallback.document.marks.at(-1).x, b.x)
   const edge = await render({ image, answers: [{ ...a, x: .92 }] })
   assert.ok(edge.document.marks[0].x < .92)
 })
@@ -100,13 +103,15 @@ test('ink on both sides never moves a cross to a different answer row', () => {
   assert.ok(p.flags.includes('nearInk'))
 })
 
-test('a local error in a long equation has a pointer on the target and one editable batch', async () => {
+test('a local error in a long equation circles the target and one editable batch', async () => {
   const a = { ...bc, x: .15, width: .62, target: { x: .42, y: .17, width: .02, height: .01 } }
   const { placements, marks } = plan([a])
   assert.deepEqual(marks.map(m => m.type), ['pen', 'pen', 'pen', 'text'])
   assert.ok(marks.every(m => m.batchId === placements[0].batchId))
-  const tip = marks[2].points[1]
-  assert.ok(tip.x >= .42 && tip.x <= .441 && tip.y >= .17 && tip.y <= .181)
+  const ring = marks[2].points
+  assert.ok(placements[0].flags.includes('circle'))
+  assert.ok(Math.min(...ring.map(p => p.x)) <= .42 && Math.max(...ring.map(p => p.x)) >= .44)
+  assert.ok(Math.min(...ring.map(p => p.y)) <= .17 && Math.max(...ring.map(p => p.y)) >= .18)
   const image = sheet().toBuffer('image/jpeg').toString('base64')
   const result = await render({ image, answers: [a] })
   assert.equal(result.placements[0].detailIndex, 1)
@@ -127,7 +132,8 @@ test('no unsafe fallback, near-touching rounded boxes and narrow slots', () => {
   const block = { ref: 'left', x: .24, y: bc.y, width: .13, height: bc.height, judgement: 'unclear' }
   assert.throws(() => plan([bc, block, { ...block, ref: 'right', x: .45 }]), /No safe mark/)
   assert.doesNotThrow(() => plan([bc, { ...block, width: .130001 }]))
-  assert.throws(() => plan([{ ...miss, width: .008 }]), /No safe mark/)
+  assert.ok(plan([{ ...miss, width: .008 }]).placements[0].size <= .008)
+  assert.throws(() => plan([{ ...miss, width: .004 }]), /No safe mark/)
 })
 
 test('dense sloping rows have predictable ownership for small box variations', () => {
@@ -166,4 +172,21 @@ test('stacked labels avoid the neighboring answer row', () => {
     assert.ok(Math.abs(y - other.y * c.height) >= label.fontSize * c.width ||
       Math.abs(y - p.y * c.height) <= Math.abs(y - other.y * c.height))
   }
+})
+
+test('two distinct errors can share a sentence on a dark page without losing the correction', () => {
+  const c = sheet()
+  c.getContext('2d').fillRect(0, 0, c.width, c.height)
+  const a = { ...bc, x: .12, width: .80, target: { x: .44, y: .17, width: .07, height: .008 },
+    hint: 'Use their before a noun because theirs stands alone.' }
+  const b = { ...a, ref: 'next', target: { ...a.target, x: .65, width: .009 }, judgement: 'incomplete', hint: 'Missing subject: add what.' }
+  const { placements, marks } = plan([a, b], c)
+  assert.equal(placements.length, 2)
+  for (const p of placements) {
+    assert.ok(p.flags.includes('circle') && p.size <= .022)
+    const text = marks.find(m => m.type === 'text' && m.batchId === p.batchId).text
+    assert.ok(text.split('\n').length <= 2)
+    assert.ok(text.replace('\n', '').endsWith(p.ref === a.ref ? a.hint : b.hint))
+  }
+  assert.throws(() => plan([a, { ...a, ref: 'duplicate' }]), /overlap/)
 })

@@ -20,7 +20,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         Guid? BasePreviewToken = null);
     public sealed record Target(double X, double Y, double Width, double Height);
     public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
-        string? Hint = null, double? HintX = null, double? HintY = null, Target? Target = null);
+        string? Hint = null, double? HintX = null, double? HintY = null, Target? Target = null,
+        string? TargetKind = null, string? TargetText = null, string? Correction = null, string? Reason = null);
 
     private sealed record Page(int Position, string Hash);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,

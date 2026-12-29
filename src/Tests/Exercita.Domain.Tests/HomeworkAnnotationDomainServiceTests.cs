@@ -160,6 +160,30 @@ public class HomeworkAnnotationDomainServiceTests
             .Which.ErrorCode.Should().Be("HOMEWORK_INVALID_IMAGE_PATH");
     }
 
+    [Fact]
+    public async Task EditorRetainsOnlyUnchangedVerifiedBatches()
+    {
+        var fixture = SetupHomework(HomeworkStatus.Reviewed);
+        var current = new HomeworkAnnotationModel
+        {
+            Id = Guid.NewGuid(), HomeworkId = fixture.HomeworkId, SourceImagePath = fixture.SourcePath,
+            EditToken = Guid.NewGuid(), DocumentJson = """
+            {"version":1,"marks":[{"batchId":"a","x":0.1},{"batchId":"b","x":0.2},{"batchId":"c"}],
+             "reviewEvidence":[{"batchId":"a","ref":"1"},{"batchId":"b","ref":"2"},{"batchId":"c","ref":"3"}]}
+            """
+        };
+        _annotations.Setup(x => x.GetByHomeworkAndSourceAsync(fixture.HomeworkId, fixture.SourcePath)).ReturnsAsync(current);
+        _annotations.Setup(x => x.TryUpdateAsync(It.IsAny<HomeworkAnnotationModel>(), It.IsAny<Guid>())).ReturnsAsync(true);
+        var saved = await _service.SaveAnnotationAsync(fixture.HomeworkId, fixture.SourcePath, """
+            {"version":1,"marks":[{"x":0.1,"batchId":"a"},{"batchId":"b","x":0.9}],
+             "reviewEvidence":[{"batchId":"a","ref":"spoof"}]}
+            """, fixture.TeacherId, current.EditToken);
+        using var doc = System.Text.Json.JsonDocument.Parse(saved.DocumentJson);
+        var retained = doc.RootElement.GetProperty("reviewEvidence");
+        retained.GetArrayLength().Should().Be(1);
+        retained[0].GetProperty("ref").GetString().Should().Be("1");
+    }
+
     private Fixture SetupHomework(HomeworkStatus status)
     {
         var homeworkId = Guid.NewGuid();

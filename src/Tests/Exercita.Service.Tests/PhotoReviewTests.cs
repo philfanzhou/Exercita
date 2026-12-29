@@ -25,6 +25,10 @@ public sealed class PhotoReviewTests
         ValidateAnswers([], "promptOnly");
         var typo = a with { Judgement = "wrong", Hint = "Units", Target = new Target(.28, .52, .02, .03) };
         ValidateAnswers([typo], null);
+        ValidateAnswers([typo with { TargetKind = "word", Hint = new string('x', 60) }], null);
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { TargetKind = "insertion" }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Hint = new string('x', 61) }], null));
+        Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { TargetKind = "word", Target = null }], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Judgement = "missing" }], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo with { Target = new Target(.9, .9, .02, .01) }], null));
         Assert.Throws<ReviewConflict>(() => ValidateAnswers([typo, a], null));
@@ -161,6 +165,7 @@ public sealed class PhotoReviewTests
         var receipt = (await Run("submit", publish)).GetProperty("data");
         Assert.True(receipt.GetProperty("verified").GetBoolean());
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
+        Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1->>'correction' = '4'"));
         Assert.Equal(3, await database.ScalarAsync<int>("SELECT status FROM homework"));
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", publish));
     }

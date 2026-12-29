@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Exercita.Database.Entities;
 using Exercita.Domain.Models;
@@ -24,12 +25,18 @@ public sealed partial class HomeworkReview
                 t.Width <= 0 || t.Height <= 0 || t.X < a.X - .000002 || t.Y < a.Y - .000002 ||
                 t.X + t.Width > a.X + a.Width + .000002 || t.Y + t.Height > a.Y + a.Height + .000002))
                 throw new ReviewConflict("Target must be a part of a wrong or incomplete answer.");
+            if (a.TargetKind is not (null or "word" or "phrase" or "symbol" or "step" or "insertion") ||
+                a.TargetKind != null && a.Target == null ||
+                a.TargetKind == "insertion" && a.Judgement != "incomplete" ||
+                new[] { a.TargetText, a.Correction, a.Reason }.Any(value => value != null &&
+                    (value.Length > 120 || string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))))
+                throw new ReviewConflict("Use a supported target kind with a target and short evidence fields.");
             if (a.Judgement is "correct" or "unclear")
             {
-                if (a.Hint != null || a.HintX != null || a.HintY != null)
+                if (a.Correction != null || a.Reason != null || a.Hint != null || a.HintX != null || a.HintY != null)
                     throw new ReviewConflict("Correct and unclear answers take no note.");
             }
-            else if (string.IsNullOrWhiteSpace(a.Hint) || a.Hint.Length > 24 || a.Hint.Any(char.IsControl) ||
+            else if (string.IsNullOrWhiteSpace(a.Hint) || a.Hint.Length > 60 || a.Hint.Any(char.IsControl) ||
                      a.HintX.HasValue != a.HintY.HasValue || a.HintX is < 0 or > 1 || a.HintY is < 0 or > 1)
                 throw new ReviewConflict("Give each error a short hint and either both hint coordinates or neither.");
         }
@@ -56,7 +63,16 @@ public sealed partial class HomeworkReview
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var crosses = answers.Length - checks - unclear.Length;
         VerifyLayout(render, answers);
-        var page = new Preview(position, render.Document.GetRawText(), checks, crosses, unclear,
+        var document = JsonNode.Parse(render.Document.GetRawText())!.AsObject();
+        var batches = render.Placements.ToDictionary(p => p.Ref, p => (Guid?)p.BatchId);
+        document["reviewEvidence"] = JsonSerializer.SerializeToNode(answers.Select(a => new
+        {
+            a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Target, a.TargetKind, a.TargetText,
+            a.Correction, a.Reason, a.Hint, BatchId = batches.GetValueOrDefault(a.Ref)
+        }), JsonSerializerOptions.Web);
+        var json = document.ToJsonString(JsonSerializerOptions.Web);
+        if (json.Length > 1_000_000) throw new ReviewConflict("Review exceeds the annotation document size limit.");
+        var page = new Preview(position, json, checks, crosses, unclear,
             input.NoAnswersReason, answers, hash, render.Placements);
         var previewToken = drafts.SetPreview(snapshot, position, page, input.BasePreviewToken);
         return Reply(new { position, previewToken, checks, crosses, unclear, input.NoAnswersReason,
@@ -84,7 +100,7 @@ public sealed partial class HomeworkReview
         {
             var path = paths[page.Position - 1];
             var saved = await domain.SaveAnnotationAsync(homework.Id, path, page.Document, scope.Actor,
-                previous.GetValueOrDefault(path)?.EditToken, ct);
+                previous.GetValueOrDefault(path)?.EditToken, ct, verifiedReview: true);
             tokens.Add(saved.EditToken);
         }
         if (!await domain.ReviewHomeworkAsync(homework.Id, scope.Actor.ToString(), validation.Comment,
