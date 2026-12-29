@@ -24,7 +24,18 @@ public sealed class ReviewDrafts : IDisposable
         cache.TryGetValue<Entry<T>>(key, out var entry) && entry?.Snapshot == snapshot
             ? entry.Value : throw new ReviewConflict("Review expired or changed. Reload context and preview again.");
 
-    public Guid SetPreview<T>(string snapshot, int position, T value)
+    private readonly Lock previewLock = new();
+
+    public Guid SetPreview<T>(string snapshot, int position, T value, Guid? expected = null)
+    {
+        lock (previewLock)
+        {
+            if (expected.HasValue) Latest<T>(snapshot, position, expected.Value);
+            return StorePreview(snapshot, position, value);
+        }
+    }
+
+    private Guid StorePreview<T>(string snapshot, int position, T value)
     {
         var token = Put(snapshot, value);
         cache.Set((snapshot, position), token, new MemoryCacheEntryOptions()

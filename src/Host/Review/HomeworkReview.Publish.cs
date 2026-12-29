@@ -12,12 +12,18 @@ public sealed partial class HomeworkReview
         if (answers == null || answers.Length > 150 || (answers.Length == 0
             ? reason is not ("promptOnly" or "scratchOnly" or "unreadable") : reason != null))
             throw new ReviewConflict("Supply answer positions or explain a page with no answers.");
+        var refs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var a in answers)
         {
             if (a == null || string.IsNullOrWhiteSpace(a.Ref) || a.Ref.Length > 60 ||
+                !refs.Add(a.Ref) || a.Ref.Any(char.IsControl) || a.Ref != a.Ref.Trim() ||
                 a.Judgement is not ("correct" or "wrong" or "missing" or "incomplete" or "unclear") ||
                 a.X < 0 || a.Y < 0 || a.Width <= 0 || a.Height <= 0 || a.X + a.Width > 1 || a.Y + a.Height > 1)
                 throw new ReviewConflict("Invalid answer reference, judgement or position.");
+            if (a.Target is { } t && (a.Judgement is not ("wrong" or "incomplete") ||
+                t.Width <= 0 || t.Height <= 0 || t.X < a.X - .000002 || t.Y < a.Y - .000002 ||
+                t.X + t.Width > a.X + a.Width + .000002 || t.Y + t.Height > a.Y + a.Height + .000002))
+                throw new ReviewConflict("Target must be a part of a wrong or incomplete answer.");
             if (a.Judgement is "correct" or "unclear")
             {
                 if (a.Hint != null || a.HintX != null || a.HintY != null)
@@ -29,19 +35,33 @@ public sealed partial class HomeworkReview
         }
     }
 
-    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, Input input, CancellationToken ct)
+    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash,
+        Input input, CancellationToken ct)
     {
         ValidateAnswers(input.Answers, input.NoAnswersReason);
         var answers = input.Answers!;
-        var render = await RenderAsync(new { action = "homework-review", image, answers }, ct);
+        Placement[] preferred = [];
+        if (input.BasePreviewToken is Guid token)
+        {
+            var prior = drafts.Latest<Preview>(snapshot, position, token);
+            var updates = answers.ToDictionary(a => a.Ref);
+            if (hash != prior.ImageHash || answers.Length == 0 ||
+                updates.Keys.Except(prior.Answers.Select(a => a.Ref)).Any())
+                throw new ReviewConflict("Patch existing refs on the same photo or preview the full page.");
+            preferred = prior.Placements.Where(p => !updates.ContainsKey(p.Ref)).ToArray();
+            answers = prior.Answers.Select(a => updates.GetValueOrDefault(a.Ref, a)).ToArray();
+        }
+        var render = await RenderAsync(new { action = "homework-review", image, answers, preferred }, ct);
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var crosses = answers.Length - checks - unclear.Length;
-        if (render.Document.GetProperty("marks").GetArrayLength() != checks + 3 * crosses)
-            throw new ReviewConflict("Inconsistent annotation count.");
-        var page = new Preview(position, render.Document.GetRawText(), checks, crosses, unclear, input.NoAnswersReason);
-        return Reply(new { position, previewToken = drafts.SetPreview(snapshot, position, page), checks, crosses, unclear,
-            input.NoAnswersReason }, render.Images);
+        VerifyLayout(render, answers);
+        var page = new Preview(position, render.Document.GetRawText(), checks, crosses, unclear,
+            input.NoAnswersReason, answers, hash, render.Placements);
+        var previewToken = drafts.SetPreview(snapshot, position, page, input.BasePreviewToken);
+        return Reply(new { position, previewToken, checks, crosses, unclear, input.NoAnswersReason,
+            render.Placements, warnings = render.Placements.Where(p => p.Flags.Length > 0)
+                .Select(p => new { p.Ref, p.Flags, p.DetailIndex }) }, render.Images);
     }
 
     private Preview[] Collect(Guid[]? tokens, int count, string snapshot)

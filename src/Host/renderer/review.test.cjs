@@ -54,3 +54,91 @@ test('moves an X away from dense ink beside the answer', () => {
   const { marks } = annotate(canvas, [answer])
   assert.ok(marks[0].points.every(point => point.x < .4))
 })
+
+function sheet(width = 1000, height = 1500) {
+  const { createCanvas } = require('@napi-rs/canvas')
+  const canvas = createCanvas(width, height)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, width, height)
+  return canvas
+}
+
+function plan(answers, canvas = sheet()) {
+  const placements = []
+  const { marks } = require('./review.cjs').annotate(canvas, answers, placements)
+  return { placements, marks }
+}
+
+const miss = { ref: '2(4)', x: .24, y: .14, width: .08, height: .018, judgement: 'missing', hint: 'Check mass' }
+const bc = { ...miss, ref: '2(5)', x: .37, y: .167, judgement: 'wrong', hint: 'AD' }
+
+test('stacked blanks stay inside their lines, checks and unclear answers cannot displace them', () => {
+  const entries = [miss, { ...bc, judgement: 'missing' },
+    { ref: 'a', x: .335, y: .14, width: .07, height: .018, judgement: 'correct' },
+    { ref: 'b', x: .21, y: .17, width: .05, height: .018, judgement: 'unclear' }]
+  for (const canvas of [sheet(), sheet(600, 900), sheet(1600, 1000)]) {
+    const { placements } = plan(entries, canvas)
+    assert.equal(placements.length, 3)
+    for (const a of entries.slice(0, 2)) {
+      const p = placements.find(p => p.ref === a.ref)
+      assert.ok(Math.abs(p.x - a.x - a.width / 2) < 1e-6)
+      assert.ok(Math.abs(p.y - a.y - a.height / 2) < 1e-6)
+    }
+  }
+})
+
+test('ink on both sides never moves a cross to a different answer row', () => {
+  const c = sheet()
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = 'black'
+  ctx.fillRect(250, 250, 350, 29)
+  const { placements } = plan([miss, bc], c)
+  const p = placements.find(p => p.ref === bc.ref)
+  assert.ok(p.y >= bc.y && p.y <= bc.y + bc.height)
+  assert.ok(p.x > bc.x + bc.width || p.x < bc.x)
+  assert.ok(p.flags.includes('nearInk'))
+})
+
+test('a local error in a long equation has a pointer on the target and one editable batch', async () => {
+  const a = { ...bc, x: .15, width: .62, target: { x: .42, y: .17, width: .02, height: .01 } }
+  const { placements, marks } = plan([a])
+  assert.deepEqual(marks.map(m => m.type), ['pen', 'pen', 'pen', 'text'])
+  assert.ok(marks.every(m => m.batchId === placements[0].batchId))
+  const tip = marks[2].points[1]
+  assert.ok(tip.x >= .42 && tip.x <= .441 && tip.y >= .17 && tip.y <= .181)
+  const image = sheet().toBuffer('image/jpeg').toString('base64')
+  const result = await render({ image, answers: [a] })
+  assert.equal(result.placements[0].detailIndex, 1)
+  assert.equal(result.images.length, 2)
+  assert.throws(() => plan([{ ...a, target: { ...a.target, y: .3 } }]), /inside/)
+})
+
+test('input permutation and normalized scale do not change the anchors', () => {
+  const entries = [bc, miss, { ...bc, ref: '3', x: .7, y: .171 },
+    { ref: 'a', judgement: 'correct', x: .52, y: .171, width: .08, height: .02 }]
+  const positions = list => plan(list).marks.map(({ id, batchId, createdAt, ...m }) => m)
+  assert.deepEqual(positions(entries), positions([...entries].reverse()))
+  const anchors = c => plan(entries, c).placements.map(({ x, y, size }) => [x, y, size])
+  assert.deepEqual(anchors(sheet()), anchors(sheet(500, 750)))
+})
+
+test('no unsafe fallback, near-touching rounded boxes and narrow slots', () => {
+  const block = { ref: 'left', x: .24, y: bc.y, width: .13, height: bc.height, judgement: 'unclear' }
+  assert.throws(() => plan([bc, block, { ...block, ref: 'right', x: .45 }]), /No safe mark/)
+  assert.doesNotThrow(() => plan([bc, { ...block, width: .130001 }]))
+  assert.throws(() => plan([{ ...miss, width: .008 }]), /No safe mark/)
+})
+
+test('dense sloping rows have predictable ownership for small box variations', () => {
+  for (let i = 0; i < 12; ++i) {
+    const entries = Array.from({ length: 7 }, (_, j) => ({
+      ...bc, x: .32 + j * .015, y: .17 + j * .023 + .002 * Math.sin(i + j), ref: String(j)
+    }))
+    const { placements } = plan(entries)
+    for (const p of placements) {
+      const a = entries[Number(p.ref)]
+      assert.ok(p.y >= a.y && p.y <= a.y + a.height)
+    }
+  }
+})

@@ -23,137 +23,73 @@ function sample() {
   return canvas
 }
 
-// Score the original ink, before adding any marks. Sampling at a fixed
-// resolution keeps the work bounded even for large scans.
-function inkDensity(canvas) {
-  const w = 750
-  const h = Math.max(1, Math.min(2400, Math.round(w * canvas.height / canvas.width)))
-  const thumb = createCanvas(w, h).getContext('2d')
-  thumb.drawImage(canvas, 0, 0, w, h)
-  const pixels = thumb.getImageData(0, 0, w, h).data
-  return rect => {
-    const left = Math.floor(rect.x * w / canvas.width)
-    const top = Math.floor(rect.y * h / canvas.height)
-    const right = Math.ceil((rect.x + rect.w) * w / canvas.width)
-    const bottom = Math.ceil((rect.y + rect.h) * h / canvas.height)
-    let ink = 0
-    for (let y = top; y < bottom; y++) {
-      for (let x = left; x < right; x++) {
-        const offset = (y * w + x) * 4
-        if (pixels[offset] + pixels[offset + 1] + pixels[offset + 2] < 570) ink++
-      }
-    }
-    return ink / Math.max(1, (right - left) * (bottom - top))
-  }
-}
+const { layout } = require('./review-layout.cjs')
 
-function annotate(canvas, answers) {
+function annotate(canvas, answers, placements = [], preferred = []) {
+  const { active, H } = layout(canvas, answers, preferred)
   const ctx = canvas.getContext('2d')
-  const { width: w, height: h } = canvas
   const marks = []
-  const occupied = []
-  const refs = new Set()
-  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
-  const fits = a => a.x >= 0 && a.y >= 0 && a.x + a.w <= w && a.y + a.h <= h
-  const boxes = answers.map(a => {
-    const b = { x: a.x * w, y: a.y * h, w: a.width * w, h: a.height * h }
-    if (!a.ref.trim() || refs.has(a.ref.trim()) || !fits(b) || b.w < .003 * w || b.h < .003 * h ||
-        b.w > .7 * w || b.h > .45 * h) throw Error('Use unique refs and tight, in-bounds answer boxes.')
-    refs.add(a.ref.trim())
-    if (occupied.some(o => overlaps(o, b))) throw Error('Separate overlapping answer boxes.')
-    occupied.push(b)
-    return b
-  })
-
-  // Reserve every answer and every symbol before placing any text.
-  const radius = w * .021
-  const gap = w * .005
-  const free = rect => fits(rect) && !occupied.some(o => overlaps(o, rect))
-  const density = inkDensity(canvas)
-  function clearest(choices, penalty) {
-    let best
-    let score = Infinity
-    for (const [index, rect] of choices.entries()) {
-      if (!free(rect)) continue
-      const value = density(rect) + penalty(index)
-      if (value < score) {
-        score = value
-        best = rect
-      }
-    }
-    return best
-  }
+  const scale = canvas.width / 1000
+  const createdAt = new Date().toISOString()
   const color = '#d5222b'
+  ctx.scale(scale, scale)
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineCap = ctx.lineJoin = 'round'
-  ctx.lineWidth = w * .005
-  const createdAt = new Date().toISOString()
-  const pending = []
-  for (const [i, a] of answers.entries()) {
-    if (a.judgement === 'unclear') continue
-    const b = boxes[i]
-    const cx = b.x + b.w / 2
-    const cy = b.y + b.h / 2
-    const candidates = [
-      [b.x + b.w + gap + radius, cy], [b.x - gap - radius, cy],
-      [cx, b.y + b.h + gap + radius], [cx, b.y - gap - radius]
-    ]
-    const symbol = clearest(candidates.map(([x, y]) => ({
-      x: x - radius, y: y - radius, w: 2 * radius, h: 2 * radius
-    })), index => [0, .009, .04, .04][index])
-    if (!symbol) throw Error('No space beside answer ' + (i + 1) + '. Tighten its box.')
-    occupied.push(symbol)
-    const x = symbol.x + radius
-    const y = symbol.y + radius
+  ctx.textBaseline = 'top'
+  for (const { a, symbol, note } of active) {
+    const { rect, leader } = symbol
+    const r = rect.w / 2
+    const x = rect.x + r, y = rect.y + r
     const batchId = randomUUID()
-    const base = { batchId, color, width: .005, createdAt }
+    const base = { batchId, color, width: r * .255 / 1000, createdAt }
+    const flags = []
+    if (symbol.density > .105) flags.push('nearInk')
+    if (leader) flags.push('pointer')
+    if (note?.remote) flags.push('labelWithRef')
+    if (note?.density > .055) flags.push('labelOverInk')
+    placements.push({ ref: a.ref, batchId, x: x / 1000, y: y / H, size: 2 * r / 1000, flags })
     const line = pts => {
+      ctx.lineWidth = base.width * 1000
       ctx.beginPath()
       ctx.moveTo(...pts[0])
       for (const p of pts.slice(1)) ctx.lineTo(...p)
       ctx.stroke()
     }
-    if (a.judgement === 'correct') {
-      const s = .033 * w
-      marks.push({ ...base, id: randomUUID(), type: 'check', x: x / w, y: y / h, size: .033 })
+    const pen = pts => {
+      marks.push({ ...base, id: randomUUID(), type: 'pen', points: pts.map(([x, y]) => ({ x: x / 1000, y: y / H })) })
+      line(pts)
+    }
+    if (!note) {
+      const s = 1.55 * r
+      marks.push({ ...base, id: randomUUID(), type: 'check', x: x / 1000, y: y / H, size: s / 1000 })
       line([[x - .45 * s, y], [x - .1 * s, y + .38 * s], [x + .55 * s, y - .45 * s]])
-    } else {
-      const r = .014 * w
-      for (const sign of [-1, 1]) {
-        const pts = [[x - r, y - r * sign], [x + r, y + r * sign]]
-        marks.push({ ...base, id: randomUUID(), type: 'pen', points: pts.map(([x, y]) => ({ x: x / w, y: y / h })) })
-        line(pts)
-      }
-      pending.push({ a, base, x, y, i })
+      continue
     }
-  }
-
-  ctx.textBaseline = 'top'
-  for (const { a, base, x, y, i } of pending) {
-    const size = .021 * w
+    const d = r * .76
+    for (const sign of [-1, 1]) pen([[x - d, y - d * sign], [x + d, y + d * sign]])
+    if (leader) {
+      base.width *= .55
+      pen(leader.points)
+    }
+    const { size, text, rect: b } = note
     ctx.font = '600 ' + size + 'px sans-serif'
-    const text = a.hint.trim()
-    const tw = Math.max(ctx.measureText(text).width, [...text].length * size) + size * .45
-    const th = size * 1.48
-    const choices = []
-    if (a.hintX != null) {
-      if (Math.abs(a.hintX * w - x) > tw + .2 * w || Math.abs(a.hintY * h - y) > .22 * w)
-        throw Error('Keep the hint near its X.')
-      choices.push([a.hintX * w, a.hintY * h])
-    } else {
-      for (const dy of [0, 1.4, -1.4, 2.6, -2.6, 3.8, -3.8]) {
-        for (const left of [x + radius + gap, x - radius - gap - tw, x - tw / 2, x + 3 * radius, x - 3 * radius - tw])
-          choices.push([Math.max(0, Math.min(w - tw, left)), y + (dy - .5) * th])
-      }
-    }
-    const rect = clearest(choices.map(([x, y]) => ({ x, y, w: tw, h: th })),
-      index => Math.ceil(Math.floor(index / 5) / 2) * .014 + (index % 5) * .002)
-    if (!rect) throw Error('Shorten or reposition hint ' + (i + 1) + '.')
-    occupied.push(rect)
-    marks.push({ ...base, id: randomUUID(), type: 'text', text, fontSize: .021, x: rect.x / w, y: rect.y / h })
-    ctx.fillText(text, rect.x, rect.y)
+    marks.push({ ...base, id: randomUUID(), type: 'text', text, fontSize: size / 1000, x: b.x / 1000, y: b.y / H })
+    ctx.fillText(text, b.x, b.y)
   }
+  ctx.resetTransform()
   return { version: 1, marks }
+}
+
+function detail(canvas, p) {
+  const width = Math.min(840, Math.ceil(canvas.width * .56))
+  const height = Math.min(Math.ceil(width * .45), canvas.height)
+  const crop = createCanvas(width, height)
+  const w = canvas.width * .56
+  const h = Math.min(canvas.height, w * height / width)
+  const x = Math.min(canvas.width - w, Math.max(0, canvas.width * p.x - w / 2))
+  const y = Math.min(canvas.height - h, Math.max(0, canvas.height * p.y - h / 2))
+  crop.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, width, height)
+  return crop.toBuffer('image/jpeg', 90).toString('base64')
 }
 
 async function render(input) {
@@ -165,13 +101,22 @@ async function render(input) {
   } else {
     const image = await loadImage(Buffer.from(input.image, 'base64'))
     if (!image.width || !image.height || image.width * image.height > 40000000) throw Error('Invalid image.')
+    if (input.measure) return { width: image.width, height: image.height }
     canvas = createCanvas(image.width, image.height)
     canvas.getContext('2d').drawImage(image, 0, 0)
   }
   const answers = input.example ? example : input.answers
-  const document = annotate(canvas, answers)
+  const placements = []
+  const document = annotate(canvas, answers, placements, input.preferred)
   images.push(canvas.toBuffer('image/jpeg', 92).toString('base64'))
-  return { document, images, example: input.example ? example : undefined }
+  if (!input.example) {
+    for (const p of placements.filter(p => p.flags.length).sort((a, b) =>
+      Number(b.flags.includes('pointer')) - Number(a.flags.includes('pointer'))).slice(0, 3)) {
+      p.detailIndex = images.length
+      images.push(detail(canvas, p))
+    }
+  }
+  return { document, images, placements, aspect: canvas.height / canvas.width, example: input.example ? example : undefined }
 }
 
 async function run(input) {
