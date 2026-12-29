@@ -2,6 +2,22 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { render } = require('./review.cjs')
 
+test('independent repeated rows require aligned columns and never imply answers', () => {
+  const { createCanvas } = require('@napi-rs/canvas')
+  const { scan } = require('./coverage.cjs')
+  const image = createCanvas(860, 1000)
+  const ctx = image.getContext('2d')
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, 860, 1000)
+  assert.deepEqual(scan(image), [])
+  ctx.fillStyle = 'black'
+  for (const x of [120, 300, 490]) {
+    for(let y = 500; y < 800; y += 30) ctx.fillRect(x, y, 22, 16)
+  }
+  const rows = scan(image).find(a => a.kind === 'rows')
+  assert.ok(rows && rows.box.y < .5 && rows.rows.length >= 8)
+})
+
 test('shows original and overlay with an editable check and a two-stroke red X plus short hint', async () => {
   const { document, images } = await render({ example: true })
   assert.equal(images.length, 2)

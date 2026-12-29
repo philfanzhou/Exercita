@@ -44,6 +44,9 @@ public sealed partial class HomeworkReview
     {
         var aspect = (double)source.Height / source.Width;
         var patch = input.BaseEditToken.HasValue;
+        if ((patch && saved?.CoverageStatus == "pending") || (input.BasePreviewToken.HasValue &&
+            drafts.Bound<Preview>(binding, input.BasePreviewToken.Value).CoverageStatus == "pending"))
+            throw new ReviewConflict("Recheck unresolved coverage on this page before patching.");
         if (patch && (saved == null || edit != input.BaseEditToken || !saved.Complete ||
             saved.ImageHash.Length > 0 && hash != saved.ImageHash))
             throw new ReviewConflict("Stored evidence changed or incomplete. Inspect this page before replacing it.");
@@ -97,9 +100,11 @@ public sealed partial class HomeworkReview
         }), JsonSerializerOptions.Web);
         document["reviewMeta"] = JsonSerializer.SerializeToNode(new
         {
-            schemaVersion = 1, skillVersion = "1.5.0", origin = "mcp", evidenceState = "complete",
+            schemaVersion = 1, skillVersion = "1.6.0", origin = "mcp", evidenceState = "complete",
             sourceHash = hash, sourceWidth = source.Width, sourceHeight = source.Height, input.NoAnswersReason
         }, JsonSerializerOptions.Web);
+        if (input.Coverage != null)
+            document["reviewMeta"]!["coverage"] = JsonSerializer.SerializeToNode(input.Coverage, JsonSerializerOptions.Web);
         var priorDocument = prior ?? (patch ? saved : null);
         var excluded = priorDocument == null ? null : JsonNode.Parse(priorDocument.Document)?["reviewMeta"]?["excluded"];
         if (input.Excluded is { Length: > 0 } && excluded == null)
@@ -117,9 +122,9 @@ public sealed partial class HomeworkReview
         var json = document.ToJsonString(JsonSerializerOptions.Web);
         if (json.Length > 1_000_000) throw new ReviewConflict("Review exceeds the annotation document size limit.");
         var page = new Preview(position, json, checks, crosses, unclear,
-            input.NoAnswersReason, answers, hash, render.Placements, Changed: changed, Patched: patch);
+            input.NoAnswersReason, answers, hash, render.Placements, Changed: changed, Patched: patch, CoverageStatus: input.Coverage?.Status);
         var previewToken = drafts.SetPreview(snapshot, position, page, input.BasePreviewToken, binding);
-        return Reply(new { position, previewToken, changed, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
+        return Reply(new { position, previewToken, changed, coverage = input.Coverage, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
             render.Placements, warnings = render.Placements.Where(p => p.Flags.Length > 0)
                 .Select(p => new { p.Ref, p.Flags, p.DetailIndex }) }, render.Images);
     }
@@ -164,7 +169,7 @@ public sealed partial class HomeworkReview
         }
         var audit = " " + JsonSerializer.Serialize(new
         {
-            source = "mcp", skill = "1.5.0", validation.Mode, requestId, changedPages = validation.Positions,
+            source = "mcp", skill = "1.6.0", validation.Mode, requestId, changedPages = validation.Positions,
             keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
             editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
         });

@@ -17,7 +17,7 @@ public sealed partial class HomeworkReview
     public sealed record Observation(string PositionId, Reading Reading, Citation[] Material, string[] Checks);
     public sealed record Consequence(Observation Position, string Judgement, string? Reason, string? Correction, Basis? Basis);
     public sealed record Proof(Observation Position, Consequence[] Consequences);
-    private sealed record Draft(Page Source, Observation[] Positions);
+    private sealed record Draft(Page Source, Observation[] Positions, Checkpoint? Checkpoint = null);
 
     private static bool ValidBox(Target? b) => b != null && b.X >= 0 && b.Y >= 0 &&
         b.Width > 0 && b.Height > 0 && b.X + b.Width <= 1.000000001 && b.Y + b.Height <= 1.000000001;
@@ -93,9 +93,13 @@ public sealed partial class HomeworkReview
     {
         if (input.Answers?.Any(a => a?.Evidence != null) == true)
             throw new ReviewConflict("Do not supply server evidence.");
+        var prior = input.DraftToken is Guid key ? drafts.Get<Draft>(key, snapshot) : null;
+        if (prior != null && prior.Source != page) throw new ReviewConflict("Draft belongs to another page.");
+        if (prior?.Checkpoint != null || input.Regions != null || input.Repair || input.Resolutions != null)
+            return Cover(operation, snapshot, input, page, count, prior);
         if (input.Readings != null && input.DraftToken != null)
             throw new ReviewConflict("Choose readings or draftToken.");
-        var draft = input.DraftToken is Guid token ? drafts.Get<Draft>(token, snapshot) :
+        var draft = prior ??
             ReadPositions(input.Readings ?? [], page, snapshot, count);
         if (draft.Source != page) throw new ReviewConflict("Draft belongs to another page.");
         if (operation == "prepare" && input.Answers == null ||

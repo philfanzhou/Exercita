@@ -19,8 +19,11 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
         Guid? BasePreviewToken = null, Guid? BaseEditToken = null, string[]? RemoveRefs = null,
         string[]? AddRefs = null, string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
-        Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null, bool CheckOnly = false)
+        Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null, bool CheckOnly = false,
+        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, bool RequireCoverage = false)
     {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Inventory? Coverage { get; internal init; }
         [System.Text.Json.Serialization.JsonIgnore]
         public Observation[]? Excluded { get; internal init; }
     }
@@ -35,15 +38,15 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         public Proof? Evidence { get; internal init; }
     }
 
-    private sealed record Page(int Position, string Hash, int Width, int Height);
+    private sealed record Page(int Position, string Hash, int Width, int Height, Signal[] Signals);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
         string? NoAnswersReason, Answer[] Answers, string ImageHash, Placement[] Placements,
-        bool Keep = false, bool Complete = true, string[]? Changed = null, bool Patched = false);
+        bool Keep = false, bool Complete = true, string[]? Changed = null, bool Patched = false, string? CoverageStatus = null);
     private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
         string[] Flags, int? DetailIndex, Target[]? ResolvedTargets);
     private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
-        int Width, int Height);
+        int Width, int Height, Signal[]? Signals = null);
     internal static readonly string Skill = ReadResource("Skill");
     internal static readonly string Manifest = ReadResource("Manifest").Trim();
 
@@ -140,7 +143,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             return Reply(new
             {
                 skill = Skill, manifest = Manifest, sample.Example,
-                reviewPolicy = new { version = "review-2", visual = VisualReading.Version,
+                reviewPolicy = new { version = "review-2", coverage = "coverage-1", visual = VisualReading.Version,
                     assignmentVersion = homework.AssignmentVersion, pageOrder = "submission",
                     scopes = new[] { "required", "attempted", "excluded", "uncertain" },
                     material = new { homework.Title, instructions = homework.AssignmentInstructions ?? detail.AssignmentInstructions,
@@ -173,12 +176,13 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 if (input.Crop != null)
                     return Reply(new { position, input.Crop, size.Width, size.Height,
                         coordinates = "map local fractions through crop to upright page" }, size.Images);
-                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height)),
+                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height, size.Signals ?? [])), size.Signals,
                     size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
                     previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
             }
             if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
-            if (operation == "prepare" || input.Readings != null || input.DraftToken != null || input.CheckOnly)
+            if (operation == "prepare" || input.Readings != null || input.DraftToken != null || input.CheckOnly ||
+                input.Regions != null || input.Repair || input.Resolutions != null)
             {
                 var result = Prepare(operation, snapshot, input, page, paths.Count);
                 if (result.Reply != null) return result.Reply;
@@ -209,13 +213,15 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 comment.Count(c => "。！？!?".Contains(c)) > 2)
                 throw new ReviewConflict("Use a short overall comment of one or two sentences.");
             HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
-            if (input.GradeValue.HasValue && previews.Any(p => !p.Complete || p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
+            if (input.RequireCoverage && previews.Any(p => !p.Keep && p.CoverageStatus == null))
+                throw new ReviewConflict("Prepare coverage for each changed page.");
+            if (input.GradeValue.HasValue && previews.Any(p => p.CoverageStatus == "pending" || !p.Complete || p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
             var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions);
             if (positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
                 throw new ReviewConflict("Nothing changed.");
             return Reply(new { validationToken = drafts.Put(snapshot, validation), comment, input.GradeValue,
-                pages = previews.Select(p => new { p.Position, action = ActionOf(p), p.Complete, p.Changed, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
+                pages = previews.Select(p => new { p.Position, action = ActionOf(p), p.Complete, p.CoverageStatus, p.Changed, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
                     warnings = p.Placements.Where(m => m.Flags.Length > 0).Select(m => new { m.Ref, m.Flags }) }) });
         }
         if (operation != "submit") return Results.NotFound();

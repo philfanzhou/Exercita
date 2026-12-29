@@ -48,8 +48,10 @@ public sealed partial class HomeworkReview
             .Select(a => a.GetProperty("batchId").GetGuid()).ToHashSet();
         var complete = !partial && evidence.Length > 0 && !groups.Contains(Guid.Empty) && ids.Count == answers.Length - unclear.Length &&
             ids.SetEquals(groups.Select(g => g.Key)) && evidence.All(a => a.TryGetProperty("resolvedTargets", out _));
+        var coverage = meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("coverage", out var info)
+            ? info.GetProperty("status").GetString() : null;
         return new Preview(position, annotation.DocumentJson, checks, answers.Length - checks - unclear.Length,
-            unclear, reason, answers, source, [], Keep: true, Complete: complete || reason != null && groups.Count == 0 && answers.Length == 0);
+            unclear, reason, answers, source, [], Keep: true, CoverageStatus: coverage, Complete: complete || reason != null && groups.Count == 0 && answers.Length == 0);
     }
 
     private static Answer[] Patch(Preview prior, Input input)
