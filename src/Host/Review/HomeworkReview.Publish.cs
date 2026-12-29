@@ -21,12 +21,9 @@ public sealed partial class HomeworkReview
                 a.Judgement is not ("correct" or "wrong" or "missing" or "incomplete" or "unclear") ||
                 a.X < 0 || a.Y < 0 || a.Width <= 0 || a.Height <= 0 || a.X + a.Width > 1 || a.Y + a.Height > 1)
                 throw new ReviewConflict("Invalid answer reference, judgement or position.");
-            if (a.Target is { } t && (a.Judgement is not ("wrong" or "incomplete") ||
-                t.Width <= 0 || t.Height <= 0 || t.X < a.X - .000002 || t.Y < a.Y - .000002 ||
-                t.X + t.Width > a.X + a.Width + .000002 || t.Y + t.Height > a.Y + a.Height + .000002))
-                throw new ReviewConflict("Target must be a part of a wrong or incomplete answer.");
+            ValidateSpots(a);
             if (a.TargetKind is not (null or "word" or "phrase" or "symbol" or "step" or "insertion") ||
-                a.TargetKind != null && a.Target == null ||
+                a.TargetKind != null && Spots(a).Length == 0 ||
                 a.TargetKind == "insertion" && a.Judgement != "incomplete" ||
                 new[] { a.TargetText, a.Correction, a.Reason }.Any(value => value != null &&
                     (value.Length > 120 || string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl))))
@@ -42,7 +39,7 @@ public sealed partial class HomeworkReview
         }
     }
 
-    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash,
+    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash, double aspect,
         Input input, CancellationToken ct)
     {
         ValidateAnswers(input.Answers, input.NoAnswersReason);
@@ -58,16 +55,24 @@ public sealed partial class HomeworkReview
             preferred = prior.Placements.Where(p => !updates.ContainsKey(p.Ref)).ToArray();
             answers = prior.Answers.Select(a => updates.GetValueOrDefault(a.Ref, a)).ToArray();
         }
-        var render = await RenderAsync(new { action = "homework-review", image, answers, preferred }, ct);
+        var geometry = answers.ToDictionary(a => a.Ref, a => Resolve(a, aspect));
+        var rows = answers.Select(a => new
+        {
+            a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Hint, a.HintX, a.HintY, a.TargetKind,
+            a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes, geometry[a.Ref].Expanded
+        });
+        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preferred }, ct);
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var crosses = answers.Length - checks - unclear.Length;
-        VerifyLayout(render, answers);
+        VerifyLayout(render, answers, geometry, aspect);
         var document = JsonNode.Parse(render.Document.GetRawText())!.AsObject();
         var batches = render.Placements.ToDictionary(p => p.Ref, p => (Guid?)p.BatchId);
         document["reviewEvidence"] = JsonSerializer.SerializeToNode(answers.Select(a => new
         {
             a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Target, a.TargetKind, a.TargetText,
+            a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes,
+            LayoutFlags = render.Placements.FirstOrDefault(p => p.Ref == a.Ref)?.Flags,
             a.Correction, a.Reason, a.Hint, BatchId = batches.GetValueOrDefault(a.Ref)
         }), JsonSerializerOptions.Web);
         var json = document.ToJsonString(JsonSerializerOptions.Web);

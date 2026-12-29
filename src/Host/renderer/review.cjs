@@ -37,7 +37,7 @@ function annotate(canvas, answers, placements = [], preferred = []) {
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.textBaseline = 'top'
-  for (const { a, symbol, note, ring, sharedEdge } of active) {
+  for (const { a, symbol, note, ring, rings, insertion, sharedEdge } of active) {
     const { rect } = symbol
     const r = rect.w / 2
     const x = rect.x + r, y = rect.y + r
@@ -46,9 +46,12 @@ function annotate(canvas, answers, placements = [], preferred = []) {
     const flags = sharedEdge ? ['sharedEdge'] : []
     if (symbol.density > .105) flags.push('nearInk')
     if (ring) flags.push('circle')
+    if (insertion) flags.push('insertion')
+    if (rings?.length > 1) flags.push('multiple')
+    if (a.expanded) flags.push('expanded')
     if (note?.remote) flags.push('labelWithRef')
     if (note?.density > .055) flags.push('labelOverInk')
-    placements.push({ ref: a.ref, batchId, x: x / 1000, y: y / H, size: 2 * r / 1000, flags })
+    placements.push({ ref: a.ref, batchId, resolvedTargets: a.resolvedTargets || (a.target ? [a.target] : []), x: x / 1000, y: y / H, size: 2 * r / 1000, flags })
     const line = pts => {
       ctx.lineWidth = base.width * 1000
       ctx.beginPath()
@@ -68,7 +71,7 @@ function annotate(canvas, answers, placements = [], preferred = []) {
     }
     const d = r * .76
     for (const sign of [-1, 1]) pen([[x - d, y - d * sign], [x + d, y + d * sign]])
-    if (ring) {
+    for (const ring of rings || []) {
       // A closed pen path remains editable in v1 clients.
       const points = []
       const curve = v => Math.sign(v) * Math.sqrt(Math.abs(v))
@@ -99,26 +102,27 @@ function annotate(canvas, answers, placements = [], preferred = []) {
   return { version: 1, marks }
 }
 
-function detail(canvas, p) {
+function detail(canvas, p, original) {
   const width = Math.min(840, Math.ceil(canvas.width * .56))
   const height = Math.min(Math.ceil(width * .45), canvas.height)
-  const crop = createCanvas(width, height)
+  const crop = createCanvas(width, height * 2)
   const w = canvas.width * .56
   const h = Math.min(canvas.height, w * height / width)
   const x = Math.min(canvas.width - w, Math.max(0, canvas.width * p.x - w / 2))
   const y = Math.min(canvas.height - h, Math.max(0, canvas.height * p.y - h / 2))
-  crop.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, width, height)
+  crop.getContext('2d').drawImage(original, x, y, w, h, 0, 0, width, height)
+  crop.getContext('2d').drawImage(canvas, x, y, w, h, 0, height, width, height)
   return crop.toBuffer('image/jpeg', 90).toString('base64')
 }
 
 async function render(input) {
   const images = []
-  let canvas
+  let canvas, image
   if (input.example) {
     canvas = sample()
     images.push(canvas.toBuffer('image/jpeg', 92).toString('base64'))
   } else {
-    const image = await loadImage(Buffer.from(input.image, 'base64'))
+    image = await loadImage(Buffer.from(input.image, 'base64'))
     if (!image.width || !image.height || image.width * image.height > 40000000) throw Error('Invalid image.')
     if (input.measure) return { width: image.width, height: image.height }
     canvas = createCanvas(image.width, image.height)
@@ -129,12 +133,13 @@ async function render(input) {
   const document = annotate(canvas, answers, placements, input.preferred)
   images.push(canvas.toBuffer('image/jpeg', 92).toString('base64'))
   if (!input.example) {
-    const risk = p => Number(p.flags.includes('circle')) * 2 + Number(p.flags.includes('labelWithRef')) * 4 +
+    const risk = p => Number(p.flags.includes('insertion')) * 16 + Number(p.flags.includes('multiple')) * 24 +
+      Number(p.flags.includes('expanded')) * 20 + Number(p.flags.includes('circle')) * 2 + Number(p.flags.includes('labelWithRef')) * 4 +
       Number(p.flags.includes('labelOverInk')) * 3 + Number(p.flags.includes('sharedEdge'))
     for (const p of placements.filter(p => p.flags.length).sort((a, b) =>
       risk(b) - risk(a)).slice(0, 3)) {
       p.detailIndex = images.length
-      images.push(detail(canvas, p))
+      images.push(detail(canvas, p, image))
     }
   }
   return { document, images, placements, aspect: canvas.height / canvas.width, example: input.example ? example : undefined }

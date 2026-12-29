@@ -159,6 +159,39 @@ test('small edge overlaps preserve both boxes but larger overlaps and shared tar
   assert.throws(() => plan([miss, { ...adjacent, target }]), /overlapping/)
 })
 
+test('omissions avoid both neighbors even when the gap is narrow or near an edge', async () => {
+  for (const y of [.001, .54, .97]) {
+    for (const width of [.004, .012, .025]) {
+      const a = { ...miss, judgement: 'incomplete', targetKind: 'insertion', y, height: .025,
+        target: { x: .25, y, width, height: .016 }, hint: 'Supply the missing article.' }
+      const [p] = plan([a]).placements
+      assert.ok(p.flags.includes('insertion'))
+      const half = p.size / 3
+      assert.ok(p.y + half < y || p.y - half > y + .016)
+    }
+  }
+  const image = sheet().toBuffer('image/jpeg').toString('base64')
+  const a = { ...miss, judgement: 'incomplete', resolvedTargets: [{ x: .26, y: .14, width: .01, height: .013 }],
+    anchor: { x: .2715, y: .14, width: .04, height: .016 }, relation: 'before' }
+  const result = await render({ image, answers: [a] })
+  const pair = await require('@napi-rs/canvas').loadImage(Buffer.from(result.images[1], 'base64'))
+  assert.equal(pair.height, Math.ceil(pair.width * .45) * 2)
+  assert.ok(result.placements[0].flags.includes('insertion'))
+})
+
+test('a group reserves secondary targets but only generates one X and one hint', () => {
+  const left = { x: .251, y: .142, width: .012, height: .008 }
+  const right = { ...left, x: .30 }
+  const a = { ...miss, judgement: 'incomplete', targetKind: 'insertion', resolvedTargets: [right, left] }
+  const { marks, placements } = plan([a])
+  assert.equal(placements.length, 1)
+  assert.deepEqual(marks.map(m => m.type), ['pen', 'pen', 'pen', 'pen', 'text'])
+  assert.ok(marks.every(m => m.batchId === placements[0].batchId))
+  assert.ok(marks[2].points[0].x > marks[3].points[0].x)
+  assert.throws(() => plan([{ ...a, resolvedTargets: [left, left] }]), /overlap/)
+  assert.throws(() => plan([a, { ...bc, ...left }]), /overlap/)
+})
+
 test('stacked labels avoid the neighboring answer row', () => {
   const c = sheet()
   const ctx = c.getContext('2d')

@@ -19,15 +19,17 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
         Guid? BasePreviewToken = null);
     public sealed record Target(double X, double Y, double Width, double Height);
+    public sealed record Spot(Target? Target = null, Target? Anchor = null, string? Relation = null);
     public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
         string? Hint = null, double? HintX = null, double? HintY = null, Target? Target = null,
-        string? TargetKind = null, string? TargetText = null, string? Correction = null, string? Reason = null);
+        string? TargetKind = null, string? TargetText = null, string? Correction = null, string? Reason = null,
+        Target? Anchor = null, string? Relation = null, Spot[]? Targets = null);
 
-    private sealed record Page(int Position, string Hash);
+    private sealed record Page(int Position, string Hash, double Aspect);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
         string? NoAnswersReason, Answer[] Answers, string ImageHash, Placement[] Placements);
     private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
-        string[] Flags, int? DetailIndex);
+        string[] Flags, int? DetailIndex, Target[]? ResolvedTargets);
     private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
         int Width, int Height);
@@ -128,12 +130,12 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             if (page == null)
             {
                 var size = await RenderAsync(new { action = "homework-review", image, measure = true }, ct);
-                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash)),
+                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, (double)size.Height / size.Width)),
                     size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
                     previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
             }
             if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
-            return await PreviewAsync(snapshot, position, image, hash, input, ct);
+            return await PreviewAsync(snapshot, position, image, hash, page.Aspect, input, ct);
         }
         if (operation == "validate")
         {
