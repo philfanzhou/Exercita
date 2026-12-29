@@ -17,7 +17,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         string? Snapshot = null, int Position = 0, Guid PageToken = default, Answer[]? Answers = null,
         string? NoAnswersReason = null, Guid[]? PreviewTokens = null, string? Comment = null,
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
-        Guid? BasePreviewToken = null);
+        Guid? BasePreviewToken = null, Guid? BaseEditToken = null, string[]? RemoveRefs = null,
+        string[]? AddRefs = null, string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null);
     public sealed record Target(double X, double Y, double Width, double Height);
     public sealed record Spot(Target? Target = null, Target? Anchor = null, string? Relation = null);
     public sealed record Answer(string Ref, string Judgement, double X, double Y, double Width, double Height,
@@ -25,12 +26,13 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         string? TargetKind = null, string? TargetText = null, string? Correction = null, string? Reason = null,
         Target? Anchor = null, string? Relation = null, Spot[]? Targets = null);
 
-    private sealed record Page(int Position, string Hash, double Aspect);
+    private sealed record Page(int Position, string Hash, int Width, int Height);
     private sealed record Preview(int Position, string Document, int Checks, int Crosses, string[] Unclear,
-        string? NoAnswersReason, Answer[] Answers, string ImageHash, Placement[] Placements);
+        string? NoAnswersReason, Answer[] Answers, string ImageHash, Placement[] Placements,
+        bool Keep = false, bool Complete = true, string[]? Changed = null, bool Patched = false);
     private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
         string[] Flags, int? DetailIndex, Target[]? ResolvedTargets);
-    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade);
+    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
         int Width, int Height);
     internal static readonly string Skill = ReadResource("Skill");
@@ -78,12 +80,25 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         }
 
         await using var tx = operation == "submit"
-            ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct) : null;
+        if (tx != null) await ReviewRoutes.LockAsync(db, input.Id, ct);
         var row = await submissions.SingleOrDefaultAsync(s => s.h.Id == input.Id, ct);
         if (row == null) return Results.NotFound();
         var homework = row.h;
         var detail = row.d;
         var paths = detail.ImagePaths;
+        var requestId = new Guid(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            scope.Actor, scope.Student, scope.Grant, input.Id, input.Snapshot, input.ValidationToken
+        })).AsSpan(0, 16));
+        if (tx != null && input.ValidationToken != Guid.Empty)
+        {
+            var prior = await db.HomeworkProcessLogs.AsNoTracking()
+                .SingleOrDefaultAsync(l => l.Id == requestId && l.HomeworkId == input.Id, ct);
+            if (prior != null)
+                return Reply(new { verified = true, replayed = true, requestId, homework.Id,
+                    committedAt = prior.CreatedAt, reloadCurrent = true });
+        }
         var prefix = $"uploads/homework/{input.Id:D}/{scope.Student:D}/";
         if (paths.Count is < 1 or > 30 || paths.Distinct().Count() != paths.Count ||
             paths.Any(path => path == null || !path.StartsWith(prefix, StringComparison.Ordinal) ||
@@ -92,13 +107,23 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             throw new ReviewConflict("A complete set of original submission photos is required.");
 
         var previous = (await domain.GetAnnotationsAsync(input.Id, ct)).ToDictionary(a => a.SourceImagePath);
+        var saved = paths.Select((path, index) => Stored(previous.GetValueOrDefault(path), index + 1)).ToArray();
+        var bindings = paths.Select((path, index) => Convert.ToHexString(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                scope.Actor, scope.Student, scope.Grant, homework.Id, homework.Subject, homework.AssignmentVersion,
+                homework.GradingType, homework.MaxScore, detail.SubmittedAt, detail.SubmissionComments,
+                index, path, previous.GetValueOrDefault(path)?.EditToken, Skill
+            })))).ToArray();
         var pages = paths.Select((path, index) => new { position = index + 1,
-            editToken = previous.GetValueOrDefault(path)?.EditToken }).ToArray();
+            editToken = previous.GetValueOrDefault(path)?.EditToken, reusable = saved[index] != null && homework.Status == 3,
+            complete = saved[index]?.Complete, checks = saved[index]?.Checks, crosses = saved[index]?.Crosses,
+            unclear = saved[index]?.Unclear, refs = saved[index]?.Answers.Select(a => a.Ref) }).ToArray();
         var snapshot = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             scope.Actor, scope.Student, scope.Grant, homework.Id, homework.Subject, homework.AssignmentVersion,
             homework.UpdatedAt, homework.Status, homework.GradingType, homework.MaxScore, detail.SubmittedAt,
-            detail.ReviewedAt, detail.ReviewComments, detail.GradeValue, paths, pages, Skill
+            detail.ReviewedAt, detail.ReviewComments, detail.GradeValue, detail.Score, detail.ReviewedBy, detail.SubmissionComments, paths, pages, Skill
         })));
         if (operation == "context")
         {
@@ -111,7 +136,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 maximum = homework.GradingType switch { "CommentOnly" => (decimal?)null, "Percentage" => 100m,
                     _ => homework.MaxScore ?? 100m },
                 detail.SubmittedAt, detail.SubmissionComments, detail.ReviewedAt, detail.ReviewComments,
-                detail.GradeValue, pages
+                gradeValue = detail.GradeValue ?? detail.Score, pages
             }, sample.Images);
         }
         if (snapshot != input.Snapshot) throw new ReviewConflict("Submission changed. Reload review context.");
@@ -130,16 +155,26 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             if (page == null)
             {
                 var size = await RenderAsync(new { action = "homework-review", image, measure = true }, ct);
-                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, (double)size.Height / size.Width)),
+                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height)),
                     size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
                     previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
             }
             if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
-            return await PreviewAsync(snapshot, position, image, hash, page.Aspect, input, ct);
+            return await PreviewAsync(snapshot, position, image, hash, page, input,
+                saved[position - 1], pages[position - 1].editToken, bindings[position - 1], ct);
         }
         if (operation == "validate")
         {
-            var previews = Collect(input.PreviewTokens, paths.Count, snapshot);
+            var mode = input.Mode ?? (input.ReplaceExisting ? "regrade" : "initial");
+            if (mode == "regrade" && !input.ReplaceExisting || mode is not ("revision" or "initial" or "regrade") ||
+                mode == "revision" && (homework.Status != 3 || !input.ReplaceExisting || !input.ConfirmSummary) ||
+                mode == "initial" && input.ReplaceExisting)
+                throw new ReviewConflict("For revision of reviewed work set replaceExisting and confirmSummary after checking feedback and grade.");
+            var positions = mode == "revision" ? input.ChangedPages ??
+                throw new ReviewConflict("List changedPages explicitly, even when empty.") : Enumerable.Range(1, paths.Count).ToArray();
+            if (mode != "revision" && input.ChangedPages != null)
+                throw new ReviewConflict("Only revision accepts changedPages.");
+            var previews = Collect(input.PreviewTokens, positions, saved, bindings, mode);
             if (!input.ReplaceExisting && (homework.Status == 3 || pages.Any(p => p.editToken != null) ||
                 !string.IsNullOrWhiteSpace(detail.ReviewComments)))
                 throw new ReviewConflict("This replaces prior work. Set replaceExisting only for an intended revision.");
@@ -148,17 +183,19 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 comment.Count(c => "。！？!?".Contains(c)) > 2)
                 throw new ReviewConflict("Use a short overall comment of one or two sentences.");
             HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
-            if (input.GradeValue.HasValue && previews.Any(p => p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
+            if (input.GradeValue.HasValue && previews.Any(p => !p.Complete || p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
-            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue);
+            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions);
+            if (positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
+                throw new ReviewConflict("Nothing changed.");
             return Reply(new { validationToken = drafts.Put(snapshot, validation), comment, input.GradeValue,
-                pages = previews.Select(p => new { p.Position, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
+                pages = previews.Select(p => new { p.Position, action = ActionOf(p), p.Complete, p.Changed, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
                     warnings = p.Placements.Where(m => m.Flags.Length > 0).Select(m => new { m.Ref, m.Flags }) }) });
         }
         if (operation != "submit") return Results.NotFound();
         var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);
-        var ready = Collect(valid.Tokens, paths.Count, snapshot);
-        var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, ct);
+        var ready = Collect(valid.Tokens, valid.Positions, saved, bindings, valid.Mode);
+        var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, requestId, ct);
         await tx!.CommitAsync(ct);
         return receipt;
     }

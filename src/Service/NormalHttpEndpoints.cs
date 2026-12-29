@@ -12,19 +12,25 @@ namespace Exercita.Service;
 /// </summary>
 public static class NormalHttpEndpoints
 {
-    public static void MapNormalHttpEndpoints(this WebApplication app)
+    public static void MapNormalHttpEndpoints(this WebApplication app,
+        Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>>? reviewFilter = null)
     {
         var group = app.MapGroup("/api/homework");
 
+        void Protect(RouteHandlerBuilder route)
+        {
+            if (reviewFilter != null) route.AddEndpointFilter(reviewFilter);
+        }
+
         group.MapPost("/", CreateAsync);
-        group.MapGet("/{id:guid}", GetAsync);
+        Protect(group.MapGet("/{id:guid}", GetAsync));
         group.MapGet("/", ListAsync);
         group.MapPut("/{id:guid}", UpdateAsync);
         group.MapDelete("/{id:guid}", DeleteAsync);
         group.MapPost("/assignment-uploads", RegisterAssignmentUploadsAsync);
-        group.MapPost("/{id:guid}/submit", SubmitAsync);
-        group.MapPost("/{id:guid}/review", ReviewAsync);
-        group.MapPost("/{id:guid}/annotations", SaveAnnotationAsync);
+        Protect(group.MapPost("/{id:guid}/submit", SubmitAsync));
+        Protect(group.MapPost("/{id:guid}/review", ReviewAsync));
+        Protect(group.MapPost("/{id:guid}/annotations", SaveAnnotationAsync));
         app.MapGet("/api/admin/homework/teacher/tasks", GetTeacherTasksForStudentAsync);
     }
 

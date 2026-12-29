@@ -26,10 +26,58 @@ function sample() {
 
 const { layout } = require('./review-layout.cjs')
 
-function annotate(canvas, answers, placements = [], preferred = []) {
-  const { active, H } = layout(canvas, answers, preferred)
+// Draw already reviewed marks verbatim. The same geometry is reserved during new layout.
+function replay(canvas, marks) {
+  const ctx = canvas.getContext('2d'), H = canvas.height * 1000 / canvas.width
+  const blocks = []
+  ctx.save()
+  ctx.scale(canvas.width / 1000, canvas.width / 1000)
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.textBaseline = 'top'
+  for (const m of marks) {
+    const x = m.x * 1000, y = m.y * H
+    ctx.strokeStyle = ctx.fillStyle = m.color
+    ctx.lineWidth = m.width * 1000
+    if (m.type === 'text') {
+      const size = m.fontSize * 1000
+      ctx.font = '600 ' + size + 'px sans-serif'
+      m.text.split('\n').forEach((part, i) => {
+        const top = y + size * 1.25 * i
+        blocks.push({ x: x - 1, y: top - 1, w: ctx.measureText(part).width + 2, h: size * 1.25 + 1 })
+        ctx.strokeStyle = 'rgba(255,255,255,.9)'
+        ctx.lineWidth = size * .16
+        ctx.strokeText(part, x, top)
+        ctx.fillText(part, x, top)
+      })
+      continue
+    }
+    const s = m.size * 1000
+    const points = m.type === 'check'
+      ? [[x - .45 * s, y], [x - .1 * s, y + .38 * s], [x + .55 * s, y - .45 * s]]
+      : m.points.map(p => [p.x * 1000, p.y * H])
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1])
+    const l = Math.min(...xs), t = Math.min(...ys)
+    blocks.push({ x: l, y: t, w: Math.max(...xs) - l, h: Math.max(...ys) - t })
+    ctx.beginPath()
+    ctx.moveTo(...points[0])
+    for (const p of points.slice(1)) ctx.lineTo(...p)
+    ctx.stroke()
+  }
+  ctx.restore()
+  return blocks
+}
+
+function annotate(canvas, answers, placements = [], preferred = [], frozen = []) {
+  const marks = frozen.flatMap(f => f.marks)
+  const blocks = replay(canvas, marks)
+  const { active, H } = layout(canvas, answers, preferred, new Set(frozen.map(f => f.evidence.ref)), blocks)
   const ctx = canvas.getContext('2d')
-  const marks = []
+  for (const { evidence: e, marks: [m] } of frozen) {
+    const [a, b] = m.points || []
+    placements.push({ ref: e.ref, batchId: m.batchId, resolvedTargets: e.resolvedTargets,
+      x: a ? (a.x + b.x) / 2 : m.x, y: a ? (a.y + b.y) / 2 : m.y,
+      size: m.width * 2 / .255, flags: e.layoutFlags })
+  }
   const scale = canvas.width / 1000
   const createdAt = new Date().toISOString()
   const color = '#d5222b'
@@ -130,13 +178,19 @@ async function render(input) {
   }
   const answers = input.example ? example : input.answers
   const placements = []
-  const document = annotate(canvas, answers, placements, input.preferred)
+  const document = annotate(canvas, answers, placements, input.preferred, input.frozen)
+  if (input.before) {
+    const prior = createCanvas(canvas.width, canvas.height)
+    prior.getContext('2d').drawImage(image, 0, 0)
+    replay(prior, input.before)
+    image = prior
+  }
   images.push(canvas.toBuffer('image/jpeg', 92).toString('base64'))
   if (!input.example) {
     const risk = p => Number(p.flags.includes('insertion')) * 16 + Number(p.flags.includes('multiple')) * 24 +
       Number(p.flags.includes('expanded')) * 20 + Number(p.flags.includes('circle')) * 2 + Number(p.flags.includes('labelWithRef')) * 4 +
       Number(p.flags.includes('labelOverInk')) * 3 + Number(p.flags.includes('sharedEdge'))
-    for (const p of placements.filter(p => p.flags.length).sort((a, b) =>
+    for (const p of placements.filter(p => input.before ? !input.frozen.some(f => f.evidence.ref === p.ref) : p.flags.length).sort((a, b) =>
       risk(b) - risk(a)).slice(0, 3)) {
       p.detailIndex = images.length
       images.push(detail(canvas, p, image))

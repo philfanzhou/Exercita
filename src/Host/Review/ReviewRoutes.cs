@@ -9,6 +9,26 @@ namespace Exercita.Host.PhotoReviews;
 
 public static class ReviewRoutes
 {
+    // Human edits and MCP submissions take the same parent lock before loading any review data.
+    internal static Task LockAsync(Exercita.Database.HomeworkDbContext db, Guid id, CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM homework WHERE id={id} FOR UPDATE", ct);
+
+    public static async ValueTask<object?> ConsistentReviewAsync(EndpointFilterInvocationContext call,
+        EndpointFilterDelegate next)
+    {
+        var http = call.HttpContext;
+        var db = http.RequestServices.GetRequiredService<Exercita.Database.HomeworkDbContext>();
+        var read = HttpMethods.IsGet(http.Request.Method);
+        var ct = http.RequestAborted;
+        await using var tx = await db.Database.BeginTransactionAsync(read ?
+            System.Data.IsolationLevel.RepeatableRead : System.Data.IsolationLevel.ReadCommitted, ct);
+        if (!read) await LockAsync(db, call.GetArgument<Guid>(0), ct);
+        var result = await next(call);
+        if (!read && (result as IStatusCodeHttpResult)?.StatusCode is null or < 400)
+            await tx.CommitAsync(ct);
+        return result;
+    }
+
     public static void AddHomeworkReview(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<ReviewDrafts>();

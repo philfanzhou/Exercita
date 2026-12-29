@@ -26,12 +26,20 @@ public sealed class ReviewDrafts : IDisposable
 
     private readonly Lock previewLock = new();
 
-    public Guid SetPreview<T>(string snapshot, int position, T value, Guid? expected = null)
+    public Guid SetPreview<T>(string snapshot, int position, T value, Guid? expected = null, string? binding = null)
     {
         lock (previewLock)
         {
-            if (expected.HasValue) Latest<T>(snapshot, position, expected.Value);
-            return StorePreview(snapshot, position, value);
+            if (expected.HasValue)
+            {
+                if (binding == null) Latest<T>(snapshot, position, expected.Value);
+                else Bound<T>(binding, expected.Value);
+            }
+            var key = StorePreview(snapshot, position, value);
+            if (binding != null)
+                cache.Set(("page", binding), (snapshot, key), new MemoryCacheEntryOptions()
+                    .SetAbsoluteExpiration(TimeSpan.FromHours(2)).SetSize(512));
+            return key;
         }
     }
 
@@ -48,6 +56,13 @@ public sealed class ReviewDrafts : IDisposable
         if (!cache.TryGetValue<Guid>((snapshot, position), out var latest) || latest != token)
             throw new ReviewConflict($"Missing or superseded preview for page {position}.");
         return Get<T>(token, snapshot);
+    }
+
+    public T Bound<T>(string binding, Guid token)
+    {
+        if (!cache.TryGetValue<(string Snapshot, Guid Token)>(("page", binding), out var entry) || entry.Token != token)
+            throw new ReviewConflict("Preview expired, superseded or edited. Reload the affected page.");
+        return Get<T>(token, entry.Snapshot);
     }
 
     public void Dispose() => cache.Dispose();

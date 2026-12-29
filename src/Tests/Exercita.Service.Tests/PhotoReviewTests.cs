@@ -192,6 +192,62 @@ public sealed class PhotoReviewTests
         Assert.Equal(1L, await database.ScalarAsync<long>(
             "SELECT COUNT(*) FROM homework_annotation WHERE jsonb_array_length(document_json->'reviewEvidence'->1->'resolvedTargets') = 2"));
         Assert.Equal(3, await database.ScalarAsync<int>("SELECT status FROM homework"));
-        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", publish));
+        var replay = (await Run("submit", publish)).GetProperty("data");
+        Assert.True(replay.GetProperty("replayed").GetBoolean());
+        var current = (await Run("context", new Input(id))).GetProperty("data");
+        var baseline = current.GetProperty("pages");
+        var revision = new Input(id, Snapshot: current.GetProperty("snapshot").GetString(),
+            Mode: "revision", ReplaceExisting: true, ConfirmSummary: true, ChangedPages: [2], Comment: "Correction.");
+        var photo = (await Run("page", revision with { Position = 2 })).GetProperty("data");
+        var items = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web)!;
+        var changePage = revision with { BaseEditToken = baseline[1].GetProperty("editToken").GetGuid(),
+            PageToken = photo.GetProperty("pageToken").GetGuid(), Answers = [items[1] with { Hint = "Check minus." }] };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", changePage with { BaseEditToken = Guid.NewGuid() }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", changePage with { RemoveRefs = ["unknown"] }));
+        var changed = (await Run("preview", changePage)).GetProperty("data");
+        Assert.Equal(1, changed.GetProperty("frozenCount").GetInt32());
+        var check = revision with { PreviewTokens = [changed.GetProperty("previewToken").GetGuid()] };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", check with { ConfirmSummary = false }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", check with { ChangedPages = [1] }));
+        var plan = (await Run("validate", check)).GetProperty("data");
+        var apply = revision with { ValidationToken = plan.GetProperty("validationToken").GetGuid() };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run("submit", apply, fail: true));
+        var committed = (await Run("submit", apply)).GetProperty("data");
+        for (int i = 0; i < 9; i++)
+        {
+            var after = committed.GetProperty("pages")[i];
+            Assert.Equal(i == 1 ? "replace" : "keep", after.GetProperty("action").GetString());
+            Assert.Equal(i != 1, baseline[i].GetProperty("editToken").GetGuid() == after.GetProperty("editToken").GetGuid());
+        }
+        Assert.True((await Run("submit", apply)).GetProperty("data").GetProperty("replayed").GetBoolean());
+        var refreshed = (await Run("context", new Input(id))).GetProperty("data");
+        var feedback = revision with { Snapshot = refreshed.GetProperty("snapshot").GetString(), PreviewTokens = [],
+            ChangedPages = [], Comment = "Updated feedback." };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", check with { Snapshot = feedback.Snapshot }));
+        // A preview bound to its source and version survives a concurrent summary-only edit.
+        var samePage = (await Run("page", feedback with { Position = 2 })).GetProperty("data");
+        var nextPreview = (await Run("preview", feedback with
+        {
+            PageToken = samePage.GetProperty("pageToken").GetGuid(),
+            BaseEditToken = refreshed.GetProperty("pages")[1].GetProperty("editToken").GetGuid(),
+            Answers = [items[0] with { Judgement = "unclear" }]
+        })).GetProperty("data");
+        var stale = feedback with { ChangedPages = [2], PreviewTokens = [nextPreview.GetProperty("previewToken").GetGuid()] };
+        var stalePlan = (await Run("validate", stale)).GetProperty("data");
+        var feedbackPlan = (await Run("validate", feedback)).GetProperty("data");
+        var feedbackResult = (await Run("submit", feedback with {
+            ValidationToken = feedbackPlan.GetProperty("validationToken").GetGuid() })).GetProperty("data");
+        Assert.All(feedbackResult.GetProperty("pages").EnumerateArray(), p => Assert.Equal("keep", p.GetProperty("action").GetString()));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", stale with
+        {
+            ValidationToken = stalePlan.GetProperty("validationToken").GetGuid()
+        }));
+        var snapshot = (await Run("context", new Input(id))).GetProperty("data").GetProperty("snapshot").GetString();
+        var rebased = (await Run("validate", stale with { Snapshot = snapshot })).GetProperty("data");
+        Assert.Equal("1", rebased.GetProperty("pages")[1].GetProperty("unclear")[0].GetString());
+        var corrected = (await Run("submit", new Input(id, Snapshot: snapshot,
+            ValidationToken: rebased.GetProperty("validationToken").GetGuid()))).GetProperty("data");
+        Assert.True(corrected.GetProperty("verified").GetBoolean());
+        Assert.Equal(4L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_process_log"));
     }
 }

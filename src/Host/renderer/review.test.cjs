@@ -239,3 +239,16 @@ test('two-line hints preserve subscripts, parenthesized groups and gas symbols',
     for (const formula of formulas) assert.ok(printed.includes(formula), printed)
   }
 })
+
+test('revision freezes complete batches, including a circle and text, and compares the edited area', async () => {
+  const { images: [image], example: [a, b] } = await render({ example: true })
+  const first = await render({ image, answers: [a, b] })
+  const marks = first.document.marks
+  const second = first.placements.find(p => p.ref === b.ref)
+  const frozen = [{ evidence: { ...second, layoutFlags: second.flags }, marks: marks.filter(m => m.batchId === second.batchId) }]
+  const result = await render({ image, before: marks, answers: [{ ...a, judgement: 'missing', hint: 'Check.' }, b], frozen })
+  assert.deepEqual(result.document.marks.filter(m => m.batchId === second.batchId), frozen[0].marks)
+  assert.equal(result.images.length, 2)
+  assert.equal(result.placements.find(p => p.ref === a.ref).detailIndex, 1)
+  assert.notEqual(first.images[0], result.images[0])
+})

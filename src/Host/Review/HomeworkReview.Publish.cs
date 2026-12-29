@@ -39,21 +39,38 @@ public sealed partial class HomeworkReview
         }
     }
 
-    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash, double aspect,
-        Input input, CancellationToken ct)
+    private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash, Page source,
+        Input input, Preview? saved, Guid? edit, string binding, CancellationToken ct)
     {
-        ValidateAnswers(input.Answers, input.NoAnswersReason);
+        var aspect = (double)source.Height / source.Width;
+        var patch = input.BaseEditToken.HasValue;
+        if (patch && (saved == null || edit != input.BaseEditToken || !saved.Complete ||
+            saved.ImageHash.Length > 0 && hash != saved.ImageHash))
+            throw new ReviewConflict("Stored evidence changed or incomplete. Inspect this page before replacing it.");
+        if (!patch && (input.RemoveRefs != null || input.AddRefs != null))
+            throw new ReviewConflict("Use baseEditToken for stored answer edits.");
+        if (input.Answers is not { Length: 0 } || !patch) ValidateAnswers(input.Answers, input.NoAnswersReason);
         var answers = input.Answers!;
         Placement[] preferred = [];
+        Preview? prior = null;
         if (input.BasePreviewToken is Guid token)
         {
-            var prior = drafts.Latest<Preview>(snapshot, position, token);
-            var updates = answers.ToDictionary(a => a.Ref);
-            if (hash != prior.ImageHash || answers.Length == 0 ||
-                updates.Keys.Except(prior.Answers.Select(a => a.Ref)).Any())
-                throw new ReviewConflict("Patch existing refs on the same photo or preview the full page.");
-            preferred = prior.Placements.Where(p => !updates.ContainsKey(p.Ref)).ToArray();
-            answers = prior.Answers.Select(a => updates.GetValueOrDefault(a.Ref, a)).ToArray();
+            prior = drafts.Bound<Preview>(binding, token);
+            if (prior.Patched != patch || hash != prior.ImageHash)
+                throw new ReviewConflict("Use the same photo and edit mode.");
+            preferred = prior.Placements.Where(p => !answers.Any(a => a.Ref == p.Ref)).ToArray();
+        }
+        string[] changed = answers.Select(a => a.Ref).ToArray();
+        object[] frozen = [];
+        if (patch || prior != null)
+        {
+            answers = Patch(prior ?? saved!, input);
+            if (patch)
+            {
+                (changed, frozen) = Compare(saved!, answers);
+                if (changed.Length == 0 && saved!.NoAnswersReason == input.NoAnswersReason)
+                    throw new ReviewConflict("Nothing changed on this page.");
+            }
         }
         var geometry = answers.ToDictionary(a => a.Ref, a => Resolve(a, aspect));
         var rows = answers.Select(a => new
@@ -61,7 +78,8 @@ public sealed partial class HomeworkReview
             a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Hint, a.HintX, a.HintY, a.TargetKind,
             a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes, geometry[a.Ref].Expanded
         });
-        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preferred }, ct);
+        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preferred, frozen,
+            before = patch ? JsonNode.Parse(saved!.Document)!["marks"] : null }, ct);
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var crosses = answers.Length - checks - unclear.Length;
@@ -75,41 +93,65 @@ public sealed partial class HomeworkReview
             LayoutFlags = render.Placements.FirstOrDefault(p => p.Ref == a.Ref)?.Flags,
             a.Correction, a.Reason, a.Hint, BatchId = batches.GetValueOrDefault(a.Ref)
         }), JsonSerializerOptions.Web);
+        document["reviewMeta"] = JsonSerializer.SerializeToNode(new
+        {
+            schemaVersion = 1, skillVersion = "1.4.0", origin = "mcp", evidenceState = "complete",
+            sourceHash = hash, sourceWidth = source.Width, sourceHeight = source.Height, input.NoAnswersReason
+        }, JsonSerializerOptions.Web);
+        if (patch) VerifyPreserved(saved!, document, changed);
         var json = document.ToJsonString(JsonSerializerOptions.Web);
         if (json.Length > 1_000_000) throw new ReviewConflict("Review exceeds the annotation document size limit.");
         var page = new Preview(position, json, checks, crosses, unclear,
-            input.NoAnswersReason, answers, hash, render.Placements);
-        var previewToken = drafts.SetPreview(snapshot, position, page, input.BasePreviewToken);
-        return Reply(new { position, previewToken, checks, crosses, unclear, input.NoAnswersReason,
+            input.NoAnswersReason, answers, hash, render.Placements, Changed: changed, Patched: patch);
+        var previewToken = drafts.SetPreview(snapshot, position, page, input.BasePreviewToken, binding);
+        return Reply(new { position, previewToken, changed, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
             render.Placements, warnings = render.Placements.Where(p => p.Flags.Length > 0)
                 .Select(p => new { p.Ref, p.Flags, p.DetailIndex }) }, render.Images);
     }
 
-    private Preview[] Collect(Guid[]? tokens, int count, string snapshot)
+    private static void VerifyPreserved(Preview prior, JsonObject document, string[] changed)
     {
-        if (tokens == null || tokens.Length != count) throw new ReviewConflict("Preview every submission page.");
-        var pages = tokens.Select((token, i) => drafts.Latest<Preview>(snapshot, i + 1, token)).ToArray();
-        if (pages.Where((p, i) => p.Position != i + 1).Any())
-            throw new ReviewConflict("Use exactly one preview per page in submission order.");
-        if (pages.All(p => p.Checks + p.Crosses == 0))
-            throw new ReviewConflict("No gradable answer positions. Do not publish a comment alone.");
-        return pages;
+        var old = JsonNode.Parse(prior.Document)!;
+        foreach (var evidence in old["reviewEvidence"]?.AsArray() ?? new JsonArray())
+        {
+            var key = evidence!["ref"]!.GetValue<string>();
+            if (changed.Contains(key)) continue;
+            var item = document["reviewEvidence"]!.AsArray().SingleOrDefault(e => e!["ref"]!.GetValue<string>() == key);
+            if (!JsonNode.DeepEquals(evidence, item))
+                throw new ReviewConflict("Frozen evidence changed.");
+            if (evidence["batchId"] is not { } id) continue;
+            JsonArray Group(JsonNode doc) => new(doc["marks"]!.AsArray()
+                .Where(m => JsonNode.DeepEquals(m!["batchId"], id)).Select(m => m!.DeepClone()).ToArray());
+            if (!JsonNode.DeepEquals(Group(old), Group(document)))
+                throw new ReviewConflict("Frozen marks changed.");
+        }
     }
 
     private async Task<IResult> PublishAsync(Scope scope, HomeworkEntity homework,
         Dictionary<string, HomeworkAnnotationModel> previous, List<string> paths, Preview[] pages,
-        Validation validation, CancellationToken ct)
+        Validation validation, Guid requestId, CancellationToken ct)
     {
         var tokens = new List<Guid>();
         foreach (var page in pages)
         {
             var path = paths[page.Position - 1];
+            if (page.Keep)
+            {
+                tokens.Add(previous[path].EditToken);
+                continue;
+            }
             var saved = await domain.SaveAnnotationAsync(homework.Id, path, page.Document, scope.Actor,
                 previous.GetValueOrDefault(path)?.EditToken, ct, verifiedReview: true);
             tokens.Add(saved.EditToken);
         }
+        var audit = " " + JsonSerializer.Serialize(new
+        {
+            source = "mcp", skill = "1.4.0", validation.Mode, requestId, changedPages = validation.Positions,
+            keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
+            editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
+        });
         if (!await domain.ReviewHomeworkAsync(homework.Id, scope.Actor.ToString(), validation.Comment,
-            validation.Grade, homework.AssignmentVersion, ct))
+            validation.Grade, homework.AssignmentVersion, ct, requestId, audit))
             throw new ReviewConflict("Homework unavailable.");
 
         // Read the actual JSONB and review back before committing the encompassing transaction.
@@ -119,11 +161,12 @@ public sealed partial class HomeworkReview
             savedDetail.ReviewedBy != scope.Actor || !savedDetail.ImagePaths.SequenceEqual(paths) ||
             !await db.Homeworks.AsNoTracking().AnyAsync(h => h.Id == homework.Id && h.Status == 3, ct) ||
             paths.Where((path, i) => !savedPages.TryGetValue(path, out var saved) || saved.EditToken != tokens[i] ||
-                saved.UpdatedBy != scope.Actor ||
+                (pages[i].Keep ? saved.UpdatedBy != previous[path].UpdatedBy ||
+                    saved.UpdatedAt != previous[path].UpdatedAt || saved.Id != previous[path].Id : saved.UpdatedBy != scope.Actor) ||
                 !JsonNode.DeepEquals(JsonNode.Parse(saved.DocumentJson), JsonNode.Parse(pages[i].Document))).Any())
             throw new ReviewConflict("Stored review did not match the preview.");
-        return Reply(new { verified = true, homework.Id, savedDetail.ReviewedAt, savedDetail.ReviewComments,
-            savedDetail.GradeValue, pages = pages.Select((p, i) => new { p.Position, p.Checks, p.Crosses,
+        return Reply(new { verified = true, requestId, homework.Id, savedDetail.ReviewedAt, savedDetail.ReviewComments,
+            savedDetail.GradeValue, pages = pages.Select((p, i) => new { p.Position, action = ActionOf(p), p.Complete, p.Changed, p.Checks, p.Crosses,
                 p.Unclear, p.NoAnswersReason, editToken = tokens[i] }) });
     }
 }
