@@ -108,7 +108,7 @@ using (var scope = app.Services.CreateScope())
     await DatabaseInitializer.InitializeAsync(dbContext, loggerFactory);
 }
 
-app.MapNormalHttpEndpoints();
+app.MapNormalHttpEndpoints(ReviewRoutes.ConsistentReviewAsync);
 app.MapWorksheets();
 app.MapPractice();
 app.MapHomeworkReview();

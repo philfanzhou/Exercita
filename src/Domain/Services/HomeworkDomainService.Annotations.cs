@@ -92,7 +92,7 @@ public partial class HomeworkDomainService
     private static string PreserveReviewEvidence(string? previous, string incoming)
     {
         var next = JsonNode.Parse(incoming)!.AsObject();
-        var stripped = next.Remove("reviewEvidence");
+        var stripped = next.Remove("reviewEvidence") | next.Remove("reviewMeta");
         if (previous == null || JsonNode.Parse(previous) is not JsonObject prior ||
             prior["reviewEvidence"] is not JsonArray evidence)
             return stripped ? next.ToJsonString() : incoming;
@@ -112,6 +112,13 @@ public partial class HomeworkDomainService
                 kept.Add(entry.DeepClone());
         }
         if (kept.Count != 0) next["reviewEvidence"] = kept;
+        // Removing a batch or an unbound unclear answer must not look like complete graded coverage.
+        next["reviewMeta"] = new JsonObject
+        {
+            ["schemaVersion"] = 1, ["origin"] = "editor", ["evidenceState"] = "partial",
+            ["sourceHash"] = prior["reviewMeta"]?["sourceHash"]?.DeepClone() ?? "",
+            ["noAnswersReason"] = null
+        };
         return next.ToJsonString();
     }
 

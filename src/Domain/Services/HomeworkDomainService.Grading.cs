@@ -25,7 +25,7 @@ public partial class HomeworkDomainService
 
     public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
         string? reviewComments, decimal? gradeValue, int? expectedVersion = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? reviewLogId = null, string? audit = null)
     {
         var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
@@ -63,7 +63,7 @@ public partial class HomeworkDomainService
 
         var processLog = new HomeworkProcessLogModel
         {
-            Id = Guid.NewGuid(),
+            Id = reviewLogId ?? Guid.NewGuid(),
             HomeworkId = homeworkId,
             Action = (int)ProcessAction.Reviewed,
             Details = BuildReviewLogDetails(
@@ -73,7 +73,7 @@ public partial class HomeworkDomainService
                 previousGradeValue,
                 detail.GradeValue,
                 previousComments,
-                detail.ReviewComments),
+                detail.ReviewComments) + audit,
             CreatedAt = DateTimeOffset.UtcNow
         };
         await _processLog.AddAsync(processLog, cancellationToken);

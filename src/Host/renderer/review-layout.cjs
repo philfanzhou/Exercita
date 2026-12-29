@@ -247,15 +247,17 @@ function label(item, ctx, occupied, H, ink, crosses) {
   return best
 }
 
-function layout(canvas, answers, preferred) {
+function layout(canvas, answers, preferred, fixed = new Set(), blocks = []) {
   const H = canvas.height * W / canvas.width
   const ctx = canvas.getContext('2d')
   const rows = regions(answers, H)
   const ink = inkMap(canvas, H)
-  const active = rows.filter(row => !row.index && row.a.judgement !== 'unclear')
+  const active = rows.filter(row => !row.index && !fixed.has(row.a.ref) && row.a.judgement !== 'unclear')
   const checks = active.filter(row => row.a.judgement === 'correct')
   const errors = active.filter(row => row.a.judgement !== 'correct')
-  const occupied = []
+  const occupied = [...blocks]
+  if (active.some(row => (row.rings || []).some(ring => blocks.some(b => overlaps(ring, b)))))
+    throw Error('A changed circle overlaps frozen marks. Adjust the target or explicitly replace this page.')
   for (const row of active) {
     row.options = alternatives(row, rows, H, ink)
     const old = preferred.find(p => p.ref === row.a.ref)
@@ -266,7 +268,7 @@ function layout(canvas, answers, preferred) {
     }
   }
   reserve(active, occupied)
-  const anchors = errors.length
+  const anchors = blocks.length + errors.length
   const backup = occupied.splice(anchors)
   const saved = checks.map(row => row.symbol)
   occupied.push(...rows.filter(row => row.a.judgement !== 'correct').map(row => row.ring || row.t))
