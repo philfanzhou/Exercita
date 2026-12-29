@@ -6,6 +6,21 @@ public sealed partial class HomeworkReview
     public sealed record Resolution(string Id, string State, string Proof);
     public sealed record Signal(string Kind, Target Box, double[] Rows)
     {
+        public Target InspectionArea(IReadOnlyList<Target> boxes)
+        {
+            // A ruled run can cover only part of a vocabulary column. Expand
+            // only if several answers are present, all on the opposite side.
+            if (Kind == "ruled" && boxes.Count >= 3)
+            {
+                if (Box.X + Box.Width / 2 < .45 && boxes.All(b => b.X + b.Width / 2 >= .5))
+                    return new(0, 0, .5, 1);
+                if (Box.X + Box.Width / 2 > .55 && boxes.All(b => b.X + b.Width / 2 < .5))
+                    return new(.5, 0, .5, 1);
+            }
+            var top = Math.Max(0, Box.Y - Box.Height * .65);
+            return Box with { Y = top, Height = Math.Min(1, Box.Y + Box.Height * 1.45) - top };
+        }
+
         // Box includes generous context for cropping. Only credit the measured
         // row centers. One answer in the surrounding gutter cannot clear a run.
         public bool IsRepresentedBy(IEnumerable<Target> boxes)
@@ -48,6 +63,10 @@ public sealed partial class HomeworkReview
         var slots = regions.SelectMany(r => r.Slots ?? []).ToArray();
         if (slots.Length > 150 || slots.Distinct().Count() != slots.Length)
             throw new ReviewConflict("Use unique page-local slot refs.");
+        // A partial visual cue must not restrict recovery on an unobserved page.
+        // Keep declared slots authoritative when an inventory is available.
+        if (positions.Length == 0 && regions.Length == 0)
+            return [new("$page", "emptyPage", new(0, 0, 1, 1), [], null)];
         var gaps = new List<Gap>();
         var assigned = new HashSet<string>();
         foreach (var r in regions.OrderByDescending(r => r.Slots != null).ThenBy(r => r.Box.Width * r.Box.Height))
@@ -83,19 +102,13 @@ public sealed partial class HomeworkReview
             gaps.Add(new($"$row{key}", "rowGap", box, [key], 1));
         }
 
+        var boxes = positions.Select(p => p.Reading.Box).ToArray();
         foreach (var (i, signal) in signals.Index())
         {
-            if (signal.IsRepresentedBy(positions.Select(p => p.Reading.Box)) ||
+            if (signal.IsRepresentedBy(boxes) ||
                 gaps.Any(g => Intersects(g.Box, signal.Box))) continue;
-            // The detected line run can be a subset of the column. Include its edges
-            // for inspection, without masking the other column when testing coverage.
-            var area = signal.Box;
-            var top = Math.Max(0, area.Y - area.Height * .65);
-            gaps.Add(new($"$area{i}", signal.Kind, area with { Y = top,
-                Height = Math.Min(1, area.Y + area.Height * 1.45) - top }, [], null));
+            gaps.Add(new($"$area{i}", signal.Kind, signal.InspectionArea(boxes), [], null));
         }
-        if (positions.Length == 0 && gaps.Count == 0)
-            gaps.Add(new("$page", "emptyPage", new(0, 0, 1, 1), [], null));
         return gaps.ToArray();
     }
 
