@@ -157,6 +157,38 @@ public sealed class PhotoReviewTests
                     new("work", "2", "attempted", bottom, "10"),
                     new("extra", "3", "excluded", top, ScopeProof: "Only 1 and 2")
                 ];
+                var line = new[] { 1, 2, 4, 5 }.Select(n => new Reading(n.ToString(), n.ToString(),
+                    "attempted", new(.2, .1 * n, .08, .03), "A")).ToArray();
+                var skipped = (await Run("preview", input with { CheckOnly = true, Readings = line,
+                    Regions = [], Answers = line.Select(p => new Answer(p.Ref, "correct")).ToArray() })).GetProperty("data");
+                Assert.Equal("3", skipped.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("missing")[0].GetString());
+                var inventory = input with { CheckOnly = true, Readings = [readings[0]],
+                    Regions = [new("col", new(0, 0, 1, 1), "Two numbered rows", ["1", "2"])],
+                    Answers = [new("1", "correct")] };
+                var partial = (await Run("preview", inventory)).GetProperty("data");
+                Assert.False(partial.GetProperty("ready").GetBoolean());
+                var missing = partial.GetProperty("coverage").GetProperty("gaps")[0];
+                Assert.Equal("2", missing.GetProperty("missing")[0].GetString());
+                var delta = input with { DraftToken = partial.GetProperty("draftToken").GetGuid(),
+                    CheckOnly = true, Repair = true, Readings = [readings[1]], Answers = [new("2", "correct")] };
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with { Readings = [readings[0]] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with { Readings = [],
+                    Answers = [], Resolutions = [new("col", "noResponse", "Ignore")] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with
+                    { Readings = [readings[1] with { Box = top }] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", input with { DraftToken = delta.DraftToken, Answers = [] }));
+                var repaired = (await Run("preview", delta)).GetProperty("data");
+                Assert.True(repaired.GetProperty("ready").GetBoolean());
+                Assert.Equal("complete", repaired.GetProperty("coverage").GetProperty("status").GetString());
+                var final = (await Run("preview", input with { DraftToken = repaired.GetProperty("draftToken").GetGuid(),
+                    Answers = [] })).GetProperty("data");
+                Assert.Equal(2, final.GetProperty("checks").GetInt32());
+                var blank = (await Run("preview", input with { CheckOnly = true, Regions = [], Answers = [] })).GetProperty("data");
+                Assert.False(blank.GetProperty("ready").GetBoolean());
+                var emptyId = blank.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("id").GetString()!;
+                var unresolved = (await Run("preview", input with { Repair = true, CheckOnly = true, Answers = [],
+                    DraftToken = blank.GetProperty("draftToken").GetGuid(), Resolutions = [new(emptyId, "pending", "Unreadable")] })).GetProperty("data");
+                Assert.Equal("pending", unresolved.GetProperty("coverage").GetProperty("status").GetString());
                 var prep = input with { Readings = readings, Answers = null };
                 var draft = (await Run("prepare", prep)).GetProperty("data");
                 var decision = new Answer("2", "wrong", Hint: "Check subtraction.", Correction: "4",

@@ -180,7 +180,7 @@ async function render(input) {
       part.getContext('2d').drawImage(image, x * image.width, y * image.height, w, h, 0, 0, part.width, part.height)
       return { width: image.width, height: image.height, images: [part.toBuffer('image/jpeg', 95).toString('base64')] }
     }
-    if (input.measure) return { width: image.width, height: image.height }
+    if (input.measure) return { width: image.width, height: image.height, signals: require('./coverage.cjs').scan(image) }
     canvas = createCanvas(image.width, image.height)
     canvas.getContext('2d').drawImage(image, 0, 0)
   }
