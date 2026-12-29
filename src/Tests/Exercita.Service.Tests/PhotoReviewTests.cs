@@ -108,6 +108,20 @@ public sealed class PhotoReviewTests
         Assert.True(run.IsRepresentedBy(Enumerable.Range(0, 6).Select(i => new Target(.2, .59 + i * .05, .1, .02))));
     }
 
+    [Fact]
+    public void InspectTheWholeMissingColumnOnlyWhenTheOppositeColumnIsPopulated()
+    {
+        var run = new Signal("ruled", new(.2, .2, .22, .2), [.24, .28, .32, .36]);
+        Target[] right = [new(.7, .1, .1, .02), new(.7, .2, .1, .02), new(.6, .3, .1, .02)];
+        var left = new Target(.2, .8, .1, .02);
+        Assert.Equal(new Target(0, 0, .5, 1), run.InspectionArea(right));
+        Assert.True(run.InspectionArea([.. right, left]).Height < 1);
+        Assert.True(run.InspectionArea(right[..2]).Height < 1);
+        Assert.True((run with { Kind = "rows" }).InspectionArea(right).Height < 1);
+        Assert.Equal(new Target(.5, 0, .5, 1), (run with { Box = right[0] })
+            .InspectionArea([left, left with { Y = .3 }, left with { Y = .4 }]));
+    }
+
     [ReviewFact]
     public async Task ValidateEveryPhotoAndRollbackBeforePublishingAsync()
     {
@@ -197,6 +211,8 @@ public sealed class PhotoReviewTests
                 var blank = (await Run("preview", input with { CheckOnly = true, Regions = [], Answers = [] })).GetProperty("data");
                 Assert.False(blank.GetProperty("ready").GetBoolean());
                 var emptyId = blank.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("id").GetString()!;
+                Assert.Equal("$page", emptyId);
+                Assert.Equal(1, blank.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("box").GetProperty("height").GetDouble());
                 var unresolved = (await Run("preview", input with { Repair = true, CheckOnly = true, Answers = [],
                     DraftToken = blank.GetProperty("draftToken").GetGuid(), Resolutions = [new(emptyId, "pending", "Unreadable")] })).GetProperty("data");
                 Assert.Equal("pending", unresolved.GetProperty("coverage").GetProperty("status").GetString());
