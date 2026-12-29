@@ -5,7 +5,8 @@ const { randomUUID } = require('node:crypto')
 
 const example = [
   { ref: '1', judgement: 'correct', x: .44, y: .19, width: .08, height: .13 },
-  { ref: '2', judgement: 'wrong', x: .44, y: .65, width: .08, height: .13, hint: '注意减号' }
+  { ref: '2', judgement: 'wrong', x: .44, y: .65, width: .08, height: .13, hint: '把减号看成加号了，7减3得4。',
+    target: { x: .456, y: .66, width: .046, height: .11 }, targetText: '10', correction: '4', targetKind: 'symbol' }
 ]
 
 function sample() {
@@ -36,15 +37,15 @@ function annotate(canvas, answers, placements = [], preferred = []) {
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.textBaseline = 'top'
-  for (const { a, symbol, note, sharedEdge } of active) {
-    const { rect, leader } = symbol
+  for (const { a, symbol, note, ring, sharedEdge } of active) {
+    const { rect } = symbol
     const r = rect.w / 2
     const x = rect.x + r, y = rect.y + r
     const batchId = randomUUID()
     const base = { batchId, color, width: r * .255 / 1000, createdAt }
     const flags = sharedEdge ? ['sharedEdge'] : []
     if (symbol.density > .105) flags.push('nearInk')
-    if (leader) flags.push('pointer')
+    if (ring) flags.push('circle')
     if (note?.remote) flags.push('labelWithRef')
     if (note?.density > .055) flags.push('labelOverInk')
     placements.push({ ref: a.ref, batchId, x: x / 1000, y: y / H, size: 2 * r / 1000, flags })
@@ -67,14 +68,32 @@ function annotate(canvas, answers, placements = [], preferred = []) {
     }
     const d = r * .76
     for (const sign of [-1, 1]) pen([[x - d, y - d * sign], [x + d, y + d * sign]])
-    if (leader) {
-      base.width *= .55
-      pen(leader.points)
+    if (ring) {
+      // A closed pen path remains editable in v1 clients.
+      const points = []
+      const curve = v => Math.sign(v) * Math.sqrt(Math.abs(v))
+      for (let i = 0; i < 40; i++) {
+        const angle = i * Math.PI / 20
+        points.push([ring.x + ring.w * (1 + curve(Math.cos(angle))) / 2,
+          ring.y + ring.h * (1 + curve(Math.sin(angle))) / 2])
+      }
+      const width = base.width
+      base.width *= .65
+      pen([...points, points[0]])
+      base.width = width
     }
     const { size, text, rect: b } = note
     ctx.font = '600 ' + size + 'px sans-serif'
     marks.push({ ...base, id: randomUUID(), type: 'text', text, fontSize: size / 1000, x: b.x / 1000, y: b.y / H })
-    ctx.fillText(text, b.x, b.y)
+    text.split('\n').forEach((part, index) => {
+      const top = b.y + size * 1.25 * index
+      ctx.save()
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'
+      ctx.lineWidth = size * .16
+      ctx.strokeText(part, b.x, top)
+      ctx.restore()
+      ctx.fillText(part, b.x, top)
+    })
   }
   ctx.resetTransform()
   return { version: 1, marks }
@@ -110,8 +129,10 @@ async function render(input) {
   const document = annotate(canvas, answers, placements, input.preferred)
   images.push(canvas.toBuffer('image/jpeg', 92).toString('base64'))
   if (!input.example) {
+    const risk = p => Number(p.flags.includes('circle')) * 2 + Number(p.flags.includes('labelWithRef')) * 4 +
+      Number(p.flags.includes('labelOverInk')) * 3 + Number(p.flags.includes('sharedEdge'))
     for (const p of placements.filter(p => p.flags.length).sort((a, b) =>
-      Number(b.flags.includes('pointer')) - Number(a.flags.includes('pointer'))).slice(0, 3)) {
+      risk(b) - risk(a)).slice(0, 3)) {
       p.detailIndex = images.length
       images.push(detail(canvas, p))
     }

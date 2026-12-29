@@ -1,1 +1,1 @@
-{"name":"ruoyu-homework-review","version":"1.1.0","minimumProviderVersion":1,"requiredCapabilities":["get_homework_review_context"],"files":[{"path":"SKILL.md","sha256":"9334ffc5d79891f63bdc7987fe12a7acd39c6ae5178484b9964fb937862bca15"}]}
+{"name":"ruoyu-homework-review","version":"1.2.0","minimumProviderVersion":1,"requiredCapabilities":["get_homework_review_context"],"files":[{"path":"SKILL.md","sha256":"e19182027d879c2a435eb23fc8f2604f3371fda266d443c8ec5d0cf13ee3f338"}]}

@@ -47,25 +47,35 @@ function regions(answers, H) {
   const rows = answers.map(a => {
     const b = box(a)
     if (!a.ref.trim() || refs.has(a.ref) || !fits(b, H) || b.w < 3 || b.h < .003 * H ||
-        b.w > 700 || b.h > .45 * H) throw Error('Use unique refs and tight, in-bounds answer boxes.')
+        b.w > 1000 || b.h > .45 * H) throw Error('Use unique refs and tight, in-bounds answer boxes.')
     refs.add(a.ref)
     const t = a.target ? box(a.target) : b
     if (a.target && (t.w <= 0 || t.h <= 0 || t.x < b.x - .01 || t.y < b.y - .01 ||
         right(t) > right(b) + .01 || bottom(t) > bottom(b) + .01))
       throw Error('Keep target inside answer ' + a.ref + '.')
-    return { a, b, t }
-  }).sort((a, b) => a.b.y - b.b.y || a.b.x - b.b.x)
+    const pad = Math.min(4, t.w * .15, t.h * .2)
+    const ring = a.target ? { x: Math.max(0, t.x - pad), y: Math.max(0, t.y - pad),
+      w: Math.min(W, right(t) + pad) - Math.max(0, t.x - pad),
+      h: Math.min(H, bottom(t) + pad) - Math.max(0, t.y - pad) } : null
+    return { a, t, ring }
+  }).sort((a, b) => a.t.y - b.t.y || a.t.x - b.t.x)
   for (const item of rows) {
     for (const row of rows) {
-      if (row === item || !overlaps(item.b, row.b)) continue
-      const a = item.b, b = row.b
+      if (row === item) continue
+      // Reduce padding rather than drawing through a neighboring target.
+      if (item.ring && overlaps(item.ring, row.ring || row.t)) {
+        item.ring = item.t
+        if (row.ring) row.ring = row.t
+      }
+      if (!overlaps(item.t, row.t)) continue
+      const a = item.t, b = row.t
       // Independent crops of consecutive lines can share a thin strip of
       // whitespace. Both boxes remain fully reserved, including that strip.
       const dx = Math.min(right(a), right(b)) - Math.max(a.x, b.x)
       const dy = Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y)
       if ((dx > Math.min(4, Math.min(a.w, b.w) * .12) &&
            dy > Math.min(4, Math.min(a.h, b.h) * .12)) ||
-          (item.a.target && overlaps(item.t, b)))
+          item.a.target || row.a.target)
         throw Error('Separate overlapping answer boxes: ' + item.a.ref + ', ' + row.a.ref + '.')
       item.sharedEdge = true
     }
@@ -73,72 +83,40 @@ function regions(answers, H) {
   return rows
 }
 
-// Thin blanks, single characters and consecutive rows need smaller symbols.
-// Never jump up/down to find whitespace for a whole answer.
+// Only the erroneous fragment needs a ring. A sentence can contain several
+// errors with overlapping context, each with its own distinct target.
 function alternatives(item, rows, H, ink) {
-  const { a, b, t } = item
+  const { a, t, ring } = item
   const blank = a.judgement === 'missing'
   const check = a.judgement === 'correct'
-  let pitch = Infinity
-  for (const row of rows) {
-    if (row === item || row.b.x > right(t) + 32 || right(row.b) < t.x - 32) continue
-    if (row.b.y >= bottom(t) - .01 || bottom(row.b) <= t.y + .01)
-      pitch = Math.min(pitch, Math.abs(midY(row.b) - midY(t)))
-  }
-  const limit = Math.min(blank ? b.w / 2 : 19, Math.min(pitch * .49, Math.max(8, pitch * .36)), check ? 16 : 18)
-  const radius = Math.min(limit, Math.max(11, (a.target ? Math.min(b.h, t.h + 12) : t.h) * .49))
   const options = []
-  function add(x, y, r, penalty, leader) {
+  const edge = ring || t
+  const radius = Math.min(check ? 10 : 11, blank ? t.w / 2 : Infinity, Math.max(5, t.h * (check ? .40 : .46)))
+  const others = rows.filter(o => o !== item)
+  function add(x, y, r, cost) {
     const rect = square(x, y, r)
-    if (!fits(rect, H) || rows.some(o => (o !== item || (!blank && !leader)) && overlaps(rect, o.b))) return
-    // Never let a symbol point more naturally at the adjacent answer.
-    if (rows.some(o => o !== item && distance(rect, o.b) + 1 < distance(rect, t))) return
-    if (!leader && (y < t.y || y > bottom(t))) return
-    if (leader && rows.some(o => o !== item && overlaps(leader.bounds, o.b))) return
+    if (!fits(rect, H) || others.some(o => overlaps(rect, o.ring || o.t))) return
+    if (!ring && others.some(o => distance(rect, o.t) + 1 < distance(rect, t))) return
     const density = ink(rect)
-    if (leader && (density > .055 || overlaps(rect, t))) return
-    const score = density + penalty + (radius - r) * .011
-    options.push({ rect, score, leader, density })
+    options.push({ rect, density, score: density * .28 + cost + (radius - r) * .018 })
   }
-  for (const r of new Set([radius, Math.min(radius, 12), Math.min(radius, 9)])) {
-    if (r < 8) continue
+  for (const r of new Set([radius, Math.min(radius, 7), Math.min(radius, 5)])) {
+    if (r < 3) continue
     if (blank) {
-      add(midX(b), midY(b), r, 0)
+      add(midX(t), midY(t), r, 0)
       continue
     }
-    for (const dy of [0, -Math.min(4, t.h * .15), Math.min(4, t.h * .15)]) {
+    for (const dy of [0, -Math.min(4, t.h * .25), Math.min(4, t.h * .25)]) {
       const y = midY(t) + dy
-      const shift = Math.abs(dy) * .006
-      if (right(b) - right(t) <= r) add(right(b) + 3 + r, y, r, shift)
-      if (t.x - b.x <= r) add(b.x - 3 - r, y, r, .014 + shift)
+      add(right(edge) + 2 + r, y, r, Math.abs(dy) * .008)
+      add(edge.x - 2 - r, y, r, .012 + Math.abs(dy) * .008)
     }
-    // Interior typo: keep ink intact. A short, explicit pointer must terminate
-    // at the target edge. Never put an unconnected cross on a different row.
-    if (!a.target) continue
-    for (const sign of [-1, 1]) {
-      // A short sideways pointer can use verified white space inside a
-      // large answer box (e.g. beside a condition above an equation).
-      const endX = sign < 0 ? t.x : right(t)
-      for (const offset of [0, -4, 4]) {
-        const y = midY(t) + offset
-        if (y < t.y || y > bottom(t)) continue
-        for (const gap of [4, 11, 18]) {
-          const x = endX + sign * (gap + r)
-          const startX = x - sign * r * .45
-          const bounds = { x: Math.min(startX, endX), y: y - 1.5, w: Math.abs(startX - endX), h: 3 }
-          if (ink(bounds) < .045 && ink(square(x, y, r)) < .008)
-            add(x, y, r, .08 + gap * .002, { points: [[startX, y], [endX, y]], bounds })
-        }
+    if (ring) {
+      // The closed ring owns the target even if both neighbors are handwritten.
+      for (const x of [midX(edge), right(edge) - r, edge.x + r]) {
+        add(x, edge.y - 2 - r, r, .06)
+        add(x, bottom(edge) + 2 + r, r, .065)
       }
-      const endY = sign < 0 ? t.y : bottom(t)
-      const edge = sign < 0 ? b.y : bottom(b)
-      const y = edge + sign * (r + 2)
-      if (Math.abs(y - endY) > 42 || Math.abs(y - midY(t)) > pitch / 2) continue
-      const x = midX(t)
-      const startY = y - sign * r * .45
-      const bounds = { x: x - 2, y: Math.min(startY, endY), w: 4, h: Math.abs(startY - endY) }
-      if (ink(bounds) > .2) continue
-      add(x, y, r, .16, { points: [[x, startY], [x, endY]], bounds })
     }
   }
   return options.sort(byScore)
@@ -151,17 +129,16 @@ function reserve(items, occupied) {
     a.options.length - b.options.length)
   let budget = 6000
   let failed
-  const empty = order.find(row => !row.options.length)
-  if (empty) throw Error('No safe mark for ' + empty.a.ref + '. Refine its answer or target.')
+  const empty = order.filter(row => !row.options.length)
+  if (empty.length) throw Error('No safe mark for ' + empty.map(row => row.a.ref).join(', ') + '. Check target boxes.')
   function place(index) {
     if (index === order.length) return true
     const row = order[index]
     for (const opt of row.options) {
       if (--budget < 0) return false
-      if (occupied.some(b => overlaps(opt.rect, b) || (opt.leader && overlaps(opt.leader.bounds, b)))) continue
+      if (occupied.some(b => overlaps(opt.rect, b))) continue
       const count = occupied.length
       occupied.push(opt.rect)
-      if (opt.leader) occupied.push(opt.leader.bounds)
       row.symbol = opt
       if (place(index + 1)) return true
       occupied.length = count
@@ -172,68 +149,73 @@ function reserve(items, occupied) {
   if (!place(0)) throw Error('No safe mark for ' + (failed ?? order[0].a.ref) + '. Refine its answer or target.')
 }
 
+// Wrap at a natural break where possible. Only insert a newline, so the
+// published text remains verifiable against the approved teaching hint.
+function lines(str, width, limit) {
+  if (width(str) <= limit) return [str]
+  let best, score = Infinity
+  const chars = Array.from(str)
+  for (let i = 1; i < chars.length; i++) {
+    const pair = [chars.slice(0, i).join(''), chars.slice(i).join('')]
+    const longest = Math.max(...pair.map(width))
+    const cost = longest + (/[a-z0-9]/i.test(chars[i - 1]) && /[a-z0-9]/i.test(chars[i]) ? 180 : 0)
+      - (/[，。；、, ]/.test(chars[i - 1]) ? 60 : 0)
+    if (longest <= 975 && cost < score) { score = cost; best = pair }
+  }
+  return best || [str]
+}
+
 function label(item, ctx, occupied, H, ink, crosses) {
   const { a, symbol: { rect: s } } = item
   const x = midX(s), y = midY(s)
-  const text = a.hint.trim()
   let best
-  for (const size of [21, 18]) {
+  for (const size of [19, 16]) {
     ctx.font = '600 ' + size + 'px sans-serif'
-    const height = size * 1.38
-    function width(str) {
-      return Math.max(ctx.measureText(str).width, Array.from(str).reduce((n, c) =>
-        n + (c.charCodeAt(0) < 128 ? .66 : 1), 0) * size) + size * .55
+    const width = str => Math.max(ctx.measureText(str).width, Array.from(str).reduce((n, c) =>
+      n + (c.charCodeAt(0) < 128 ? .59 : 1), 0) * size) + size * .55
+    function format(str) {
+      const parts = lines(str, width, 355)
+      return { text: parts.join('\n'), w: Math.max(...parts.map(width)), h: size * (parts.length * 1.25 + .12) }
     }
-    const short = width(text)
-    const prefix = a.ref + ' '
-    const long = width(prefix + text)
+    const local = format(a.hint.trim())
+    const tagged = format(a.ref + ' ' + a.hint.trim())
     function tryAt(left, top, manual = false) {
-      const b = { x: left, y: top, w: short, h: height }
+      const b = { x: left, y: top, w: local.w, h: local.h }
       const dx = Math.max(0, left - x, x - right(b))
       const dy = Math.abs(midY(b) - y)
-      const cost = dx + dy * 1.6
-      if (best && best.score < cost / 1500) return
-      const remote = !manual && (dy > 28 || dx > 90 || (dy > 20 && dx > 45) ||
-        crosses.some(other => other !== item && distance(b, other.symbol.rect) <= distance(b, s) + 6))
+      const remote = dy > 39 || dx > 80 || (dy > 23 && dx > 40) ||
+        crosses.some(other => other !== item && distance(b, other.symbol.rect) <= distance(b, s) + 5)
+      if (dy > 16 && crosses.some(other => other !== item &&
+        Math.abs(midY(other.symbol.rect) - midY(b)) < Math.min(dy, size) &&
+        Math.abs(midX(other.symbol.rect) - x) < 240 && distance(other.symbol.rect, b) < 360)) return
+      const spec = remote ? tagged : local
       if (remote) {
-        b.w = long
-        if (b.x < x) b.x -= long - short
+        b.w = spec.w
+        b.h = spec.h
+        b.x = clamp(left, 3, W - b.w - 3)
       }
       if (!fits(b, H) || occupied.some(o => overlaps(b, o))) return
-      if (!manual && dy > 16 && crosses.some(other => other !== item &&
-        Math.abs(midY(other.symbol.rect) - midY(b)) < dy &&
-        Math.abs(midY(other.symbol.rect) - midY(b)) < height &&
-        Math.abs(midX(other.symbol.rect) - x) < 240 && distance(other.symbol.rect, b) < 360)) return
-      // Don't reverse the reading order of stacked labels in one column.
-      if (!manual && crosses.some(other => other.note && other !== item &&
-        Math.abs(midY(other.symbol.rect) - y) > 18 &&
-        Math.abs(midX(other.symbol.rect) - x) < 170 &&
-        b.x < right(other.note.rect) && right(b) > other.note.rect.x &&
-        (midY(other.symbol.rect) - y) * (midY(other.note.rect) - midY(b)) < 0)) return
       const density = ink(b)
-      const margin = ink({ x: b.x - 3, y: b.y - 4, w: b.w + 6, h: b.h + 8 })
-      const score = cost / 1500 + density * 7 + margin * 2.7 + Math.min(dy, 55) / 1050 + (remote ? .034 : 0) + (21 - size) * .012
+      // A shadow or printed stem is never grounds to reject a page.
+      const score = (dx + dy * 1.45) / 450 + Math.min(.24, density * 1.4) +
+        (remote ? .21 : 0) + (19 - size) * .033 - (manual ? .45 : 0)
       if (!best || score < best.score)
-        best = { rect: b, score, size, text: remote ? prefix + text : text, remote, density }
+        best = { rect: b, score, size, text: spec.text, remote, density }
     }
-    if (a.hintX != null) {
-      if (Math.abs(a.hintX * W - x) > short + 200 || Math.abs(a.hintY * H - y) > 220)
-        throw Error('Keep the hint near its X.')
-      tryAt(a.hintX * W, a.hintY * H, true)
-      break
-    }
-    for (let delta = 0; delta <= 240; delta += 8) {
+    if (a.hintX != null) tryAt(a.hintX * W, a.hintY * H, true)
+    for (let delta = 0; delta <= Math.min(500, H); delta += 8) {
+      if (best && best.score < delta * 1.45 / 450) break
       for (const dy of delta ? [delta, -delta] : [0]) {
-        const top = y + dy - height / 2
-        for (const start of [right(s) + 5, s.x - short - 5, x - short / 2]) {
-          for (const shift of [0, 24, -24, 56, -56, 104, -104, 164, -164, 228, -228])
-            tryAt(clamp(start + shift, 4, W - short - 4), top)
+        const top = y + dy - local.h / 2
+        for (const start of [right(s) + 4, s.x - local.w - 4, x - local.w / 2]) {
+          for (const shift of [0, 22, -22, 60, -60, 124, -124, 225, -225]) {
+            tryAt(clamp(start + shift, 3, W - local.w - 3), top)
+          }
         }
       }
-      if (best && best.score < delta * 1.6 / 1500) break
     }
+    if (best) break
   }
-  if (!best) throw Error('Shorten or reposition hint ' + a.ref + '.')
   return best
 }
 
@@ -256,20 +238,23 @@ function layout(canvas, answers, preferred) {
     }
   }
   reserve(active, occupied)
-  const anchors = errors.reduce((n, row) => n + (row.symbol.leader ? 2 : 1), 0)
+  const anchors = errors.length
   const backup = occupied.splice(anchors)
   const saved = checks.map(row => row.symbol)
-  occupied.push(...rows.map(row => row.b))
+  occupied.push(...rows.filter(row => row.a.judgement !== 'correct').map(row => row.ring || row.t))
   // Labels outrank checks. If moving checks cannot work, retry with their
   // original slots protected. Neither pass can displace a cross.
   const order = [...errors].sort((a, b) =>
     Number(b.a.hintX != null) - Number(a.a.hintX != null) || b.a.hint.length - a.a.hint.length)
   function notes(blocks) {
     for (const row of order) row.note = null
+    const failures = []
     for (const row of order) {
       row.note = label(row, ctx, blocks, H, ink, errors)
-      blocks.push(row.note.rect)
+      if (row.note) blocks.push(row.note.rect)
+      else failures.push(row.a.ref)
     }
+    if (failures.length) throw Error('No room for hints near ' + failures.join(', ') + '. Shorten these hints.')
   }
   const blocks = [...occupied]
   notes(blocks)

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Exercita.Domain.Models;
 
 namespace Exercita.Domain.Services;
@@ -24,7 +25,7 @@ public partial class HomeworkDomainService
         string documentJson,
         Guid teacherId,
         Guid? baseEditToken,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool verifiedReview = false)
     {
         var repository = _annotationRepository
             ?? throw new InvalidOperationException("Annotation repository is not configured");
@@ -45,6 +46,11 @@ public partial class HomeworkDomainService
         ValidateDocument(documentJson);
 
         var annotation = await repository.GetByHomeworkAndSourceAsync(homeworkId, normalizedSource, cancellationToken);
+        if (!verifiedReview)
+        {
+            documentJson = PreserveReviewEvidence(annotation?.DocumentJson, documentJson);
+            ValidateDocument(documentJson);
+        }
         var now = DateTimeOffset.UtcNow;
         if (annotation == null)
         {
@@ -79,6 +85,34 @@ public partial class HomeworkDomainService
         if (!await repository.TryUpdateAsync(annotation, expectedEditToken, cancellationToken))
             throw AnnotationConflictError();
         return annotation;
+    }
+
+    // The visual editor only owns marks. Carry forward server-issued evidence
+    // for intact batches even when the client only understands v1 marks.
+    private static string PreserveReviewEvidence(string? previous, string incoming)
+    {
+        var next = JsonNode.Parse(incoming)!.AsObject();
+        var stripped = next.Remove("reviewEvidence");
+        if (previous == null || JsonNode.Parse(previous) is not JsonObject prior ||
+            prior["reviewEvidence"] is not JsonArray evidence)
+            return stripped ? next.ToJsonString() : incoming;
+
+        static Dictionary<string, JsonArray> Groups(JsonObject doc) => doc["marks"]!.AsArray()
+            .OfType<JsonObject>().Where(mark => mark["batchId"] != null)
+            .GroupBy(mark => mark["batchId"]!.ToString())
+            .ToDictionary(group => group.Key, group => new JsonArray(group.Select(m => m.DeepClone()).ToArray()));
+
+        var before = Groups(prior);
+        var after = Groups(next);
+        var kept = new JsonArray();
+        foreach (var entry in evidence.OfType<JsonObject>())
+        {
+            if (entry["batchId"] is { } id && before.TryGetValue(id.ToString(), out var oldMarks) &&
+                after.TryGetValue(id.ToString(), out var newMarks) && JsonNode.DeepEquals(oldMarks, newMarks))
+                kept.Add(entry.DeepClone());
+        }
+        if (kept.Count != 0) next["reviewEvidence"] = kept;
+        return next.ToJsonString();
     }
 
     private static void ValidateDocument(string documentJson)
