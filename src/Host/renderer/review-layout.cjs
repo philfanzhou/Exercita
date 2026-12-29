@@ -154,11 +154,14 @@ function reserve(items, occupied) {
 function lines(str, width, limit) {
   if (width(str) <= limit) return [str]
   let best, score = Infinity
+  // Prefer a break between terms over splitting a formula such as Ca(OH)₂.
+  // Keep a soft penalty so an unusually long term can still fit the page.
+  const term = /[a-z0-9₀-₉⁰¹²³⁴-⁹⁺⁻()↑↓]/i
   const chars = Array.from(str)
   for (let i = 1; i < chars.length; i++) {
     const pair = [chars.slice(0, i).join(''), chars.slice(i).join('')]
     const longest = Math.max(...pair.map(width))
-    const cost = longest + (/[a-z0-9]/i.test(chars[i - 1]) && /[a-z0-9]/i.test(chars[i]) ? 180 : 0)
+    const cost = longest + (term.test(chars[i - 1]) && term.test(chars[i]) ? 180 : 0)
       - (/[，。；、, ]/.test(chars[i - 1]) ? 60 : 0)
     if (longest <= 975 && cost < score) { score = cost; best = pair }
   }

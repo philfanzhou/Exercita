@@ -190,3 +190,19 @@ test('two distinct errors can share a sentence on a dark page without losing the
   }
   assert.throws(() => plan([a, { ...a, ref: 'duplicate' }]), /overlap/)
 })
+
+test('two-line hints preserve subscripts, parenthesized groups and gas symbols', () => {
+  const hint = '核对方程式中的系数Ca(OH)₂+CO₂=CaCO₃↓+H₂O。'
+  const cases = [
+    [hint, ['Ca(OH)₂', 'CO₂', 'CaCO₃↓', 'H₂O']],
+    ['原料是石灰石，煅烧时CaCO₃高温分解为CaO和CO₂↑。', ['CaCO₃', 'CaO', 'CO₂↑']],
+    ['砌墙是石灰浆吸收CO₂，补全Ca(OH)₂+CO₂=CaCO₃↓+H₂O。', ['Ca(OH)₂', 'CaCO₃↓']]
+  ]
+  for (const [text, formulas] of cases) {
+    const { marks } = plan([{ ...miss, hint: text }])
+    const printed = marks.find(m => m.type === 'text').text
+    assert.equal(printed.split('\n').length, 2)
+    assert.equal(printed.replace('\n', ''), text)
+    for (const formula of formulas) assert.ok(printed.includes(formula), printed)
+  }
+})
