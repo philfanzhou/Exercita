@@ -4,7 +4,30 @@ public sealed partial class HomeworkReview
 {
     public sealed record Region(string Id, Target Box, string Proof, string[]? Slots = null, int? Expected = null);
     public sealed record Resolution(string Id, string State, string Proof);
-    public sealed record Signal(string Kind, Target Box, double[] Rows);
+    public sealed record Signal(string Kind, Target Box, double[] Rows)
+    {
+        // Box includes generous context for cropping. Only credit the measured
+        // row centers. One answer in the surrounding gutter cannot clear a run.
+        public bool IsRepresentedBy(IEnumerable<Target> boxes)
+        {
+            if (Rows.Length < 2) return false;
+            var pitch = (Rows[^1] - Rows[0]) / (Rows.Length - 1);
+            if (pitch <= 0) return false;
+            var centers = boxes.Where(b =>
+                Math.Min(b.X + b.Width, Box.X + Box.Width) - Math.Max(b.X, Box.X) >=
+                    .35 * Math.Min(b.Width, Box.Width))
+                .Select(b => b.Y + b.Height / 2).Order().ToList();
+            var represented = 0;
+            foreach (var row in Rows)
+            {
+                int hit = centers.FindIndex(y => Math.Abs(row - y) <= pitch * .65);
+                if (hit < 0) continue;
+                centers.RemoveAt(hit);
+                represented++;
+            }
+            return represented * 2 >= Rows.Length;
+        }
+    }
     public sealed record Gap(string Id, string Reason, Target Box, string[] Missing, int? Count);
     public sealed record Inventory(string Version, string Status, Region[] Regions, Gap[] Gaps,
         Resolution[] Resolutions, int Reviewed, int Pending, string[] Recovered);
@@ -62,7 +85,7 @@ public sealed partial class HomeworkReview
 
         foreach (var (i, signal) in signals.Index())
         {
-            if (positions.Any(p => Intersects(signal.Box, p.Reading.Box)) ||
+            if (signal.IsRepresentedBy(positions.Select(p => p.Reading.Box)) ||
                 gaps.Any(g => Intersects(g.Box, signal.Box))) continue;
             // The detected line run can be a subset of the column. Include its edges
             // for inspection, without masking the other column when testing coverage.

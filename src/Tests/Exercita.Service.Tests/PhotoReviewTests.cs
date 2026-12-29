@@ -97,6 +97,17 @@ public sealed class PhotoReviewTests
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
+    [Fact]
+    public void NearbyAnswerOrOneLargeBoxDoesNotCoverAnEntireColumn()
+    {
+        var run = new Signal("rows", new(.1, .5, .7, .48), [.6, .65, .7, .75, .8, .85]);
+        Assert.False(run.IsRepresentedBy([new(.09, .51, .03, .04)]));
+        Assert.False(run.IsRepresentedBy([new(.2, .55, .5, .4)]));
+        Assert.False(run.IsRepresentedBy(Enumerable.Repeat(new Target(.2, .575, .1, .05), 6)));
+        Assert.False(run.IsRepresentedBy(Enumerable.Range(0, 6).Select(i => new Target(.795, .59 + i * .05, .1, .02))));
+        Assert.True(run.IsRepresentedBy(Enumerable.Range(0, 6).Select(i => new Target(.2, .59 + i * .05, .1, .02))));
+    }
+
     [ReviewFact]
     public async Task ValidateEveryPhotoAndRollbackBeforePublishingAsync()
     {
