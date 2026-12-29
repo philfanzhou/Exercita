@@ -172,6 +172,14 @@ async function render(input) {
   } else {
     image = await loadImage(Buffer.from(input.image, 'base64'))
     if (!image.width || !image.height || image.width * image.height > 40000000) throw Error('Invalid image.')
+    if (input.measure && input.crop) {
+      const { x, y, width, height } = input.crop
+      const w = width * image.width, h = height * image.height
+      const scale = Math.min(1, 1800 / Math.max(w, h))
+      const part = createCanvas(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)))
+      part.getContext('2d').drawImage(image, x * image.width, y * image.height, w, h, 0, 0, part.width, part.height)
+      return { width: image.width, height: image.height, images: [part.toBuffer('image/jpeg', 95).toString('base64')] }
+    }
     if (input.measure) return { width: image.width, height: image.height }
     canvas = createCanvas(image.width, image.height)
     canvas.getContext('2d').drawImage(image, 0, 0)

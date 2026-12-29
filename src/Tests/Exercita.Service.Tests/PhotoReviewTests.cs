@@ -144,6 +144,56 @@ public sealed class PhotoReviewTests
             var page = (await Run("page", start with { Position = i })).GetProperty("data");
             var input = start with { PageToken = page.GetProperty("pageToken").GetGuid(),
                 Answers = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web) };
+            if (i == 9)
+            {
+                var crop = await Run("page", start with { Position = i, Crop = new Target(.3, .3, .3, .5) });
+                Assert.Single(crop.GetProperty("images").EnumerateArray());
+                var other = (await Run("page", start with { Position = 8 })).GetProperty("data");
+                var top = new Target(.44, .19, .08, .13);
+                var bottom = new Target(.44, .65, .08, .13);
+                Reading[] readings = [
+                    new("1", "1", "attempted", top, "8"),
+                    new("2", "2", "attempted", bottom, "10", Material: [other.GetProperty("pageToken").GetGuid()]),
+                    new("work", "2", "attempted", bottom, "10"),
+                    new("extra", "3", "excluded", top, ScopeProof: "Only 1 and 2")
+                ];
+                var prep = input with { Readings = readings, Answers = null };
+                var draft = (await Run("prepare", prep)).GetProperty("data");
+                var decision = new Answer("2", "wrong", Hint: "Check subtraction.", Correction: "4",
+                    Reason: "Subtract.", Basis: new("quantity", "Subtract.", "7 minus 3", Calculation: new(7, "-", 3, 4)));
+                var consequence = decision with { Ref = "work", Follows = "2", Hint = null };
+                Answer good = new("1", "correct");
+                var graded = input with { DraftToken = draft.GetProperty("draftToken").GetGuid(),
+                    Answers = [good, decision, consequence] };
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with
+                    { PageToken = other.GetProperty("pageToken").GetGuid() }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with { Answers = [good] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with
+                    { Answers = [good, decision with { Follows = "work" }, consequence] }));
+                var invalid = decision with { Correction = "10", Basis = new("quantity", "wrong",
+                    Calculation: new(7, "-", 3, 5)) };
+                var checkOnly = (await Run("preview", graded with { CheckOnly = true,
+                    Answers = [good, invalid, consequence] })).GetProperty("data");
+                Assert.False(checkOnly.GetProperty("ready").GetBoolean());
+                Assert.Equal(3, checkOnly.GetProperty("issues").GetArrayLength());
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", prep with
+                {
+                    Readings = [new("2", "2", "attempted", bottom, "5 min")],
+                    Answers = [decision with { Correction = "300 s" }]
+                }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", prep with
+                {
+                    Readings = [new("2", "2", "required", bottom, State: "blank_answer_line")],
+                    Answers = [decision with { Judgement = "missing" }]
+                }));
+                var pending = await Run("prepare", prep with
+                {
+                    Readings = [new("2", "2", "attempted", bottom, "met", Fragments: [new("insertion", bottom)])]
+                });
+                Assert.Equal("pending", pending.GetProperty("data").GetProperty("positions")[0]
+                    .GetProperty("reading").GetProperty("state").GetString());
+                input = graded;
+            }
             var preview = (await Run("preview", input)).GetProperty("data");
             Assert.Equal(960, page.GetProperty("width").GetInt32());
             Assert.Equal(2, preview.GetProperty("placements").GetArrayLength());
@@ -196,6 +246,9 @@ public sealed class PhotoReviewTests
         Assert.True(replay.GetProperty("replayed").GetBoolean());
         var current = (await Run("context", new Input(id))).GetProperty("data");
         var baseline = current.GetProperty("pages");
+        Assert.True(baseline[8].GetProperty("complete").GetBoolean());
+        Assert.Equal(1L, await database.ScalarAsync<long>(
+            "SELECT COUNT(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1->'evidence'->'consequences'->0->'position'->'reading'->>'ref'='work'"));
         var revision = new Input(id, Snapshot: current.GetProperty("snapshot").GetString(),
             Mode: "revision", ReplaceExisting: true, ConfirmSummary: true, ChangedPages: [2], Comment: "Correction.");
         var photo = (await Run("page", revision with { Position = 2 })).GetProperty("data");

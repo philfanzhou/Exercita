@@ -49,6 +49,8 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Stored evidence changed or incomplete. Inspect this page before replacing it.");
         if (!patch && (input.RemoveRefs != null || input.AddRefs != null))
             throw new ReviewConflict("Use baseEditToken for stored answer edits.");
+        if (input.Answers?.Any(a => a?.Evidence != null) == true && input.Excluded == null)
+            throw new ReviewConflict("Evidence must come from a prepared reading.");
         if (input.Answers is not { Length: 0 } || !patch) ValidateAnswers(input.Answers, input.NoAnswersReason);
         var answers = input.Answers!;
         Placement[] preferred = [];
@@ -91,13 +93,26 @@ public sealed partial class HomeworkReview
             a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Target, a.TargetKind, a.TargetText,
             a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes,
             LayoutFlags = render.Placements.FirstOrDefault(p => p.Ref == a.Ref)?.Flags,
-            a.Correction, a.Reason, a.Hint, BatchId = batches.GetValueOrDefault(a.Ref)
+            a.Correction, a.Reason, a.Hint, a.Basis, a.Evidence, BatchId = batches.GetValueOrDefault(a.Ref)
         }), JsonSerializerOptions.Web);
         document["reviewMeta"] = JsonSerializer.SerializeToNode(new
         {
-            schemaVersion = 1, skillVersion = "1.4.0", origin = "mcp", evidenceState = "complete",
+            schemaVersion = 1, skillVersion = "1.5.0", origin = "mcp", evidenceState = "complete",
             sourceHash = hash, sourceWidth = source.Width, sourceHeight = source.Height, input.NoAnswersReason
         }, JsonSerializerOptions.Web);
+        var priorDocument = prior ?? (patch ? saved : null);
+        var excluded = priorDocument == null ? null : JsonNode.Parse(priorDocument.Document)?["reviewMeta"]?["excluded"];
+        if (input.Excluded is { Length: > 0 } && excluded == null)
+            excluded = JsonSerializer.SerializeToNode(input.Excluded, JsonSerializerOptions.Web);
+        if (excluded != null) document["reviewMeta"]!["excluded"] = excluded.DeepClone();
+        if (answers.Any(a => a.Evidence != null))
+        {
+            document["reviewMeta"]!["policyVersion"] = "review-2";
+            var refs = answers.Select(a => a.Ref).Concat(answers.SelectMany(a =>
+                a.Evidence?.Consequences.Select(child => child.Position.Reading.Ref) ?? []));
+            if (refs.Distinct().Count() != refs.Count())
+                throw new ReviewConflict("Duplicate response in linked errors.");
+        }
         if (patch) VerifyPreserved(saved!, document, changed);
         var json = document.ToJsonString(JsonSerializerOptions.Web);
         if (json.Length > 1_000_000) throw new ReviewConflict("Review exceeds the annotation document size limit.");
@@ -117,6 +132,9 @@ public sealed partial class HomeworkReview
             var key = evidence!["ref"]!.GetValue<string>();
             if (changed.Contains(key)) continue;
             var item = document["reviewEvidence"]!.AsArray().SingleOrDefault(e => e!["ref"]!.GetValue<string>() == key);
+            // Do not upgrade an untouched legacy batch during a mixed revision.
+            foreach (var name in new[] { "basis", "evidence" })
+                if (!evidence!.AsObject().ContainsKey(name) && item![name] == null) item.AsObject().Remove(name);
             if (!JsonNode.DeepEquals(evidence, item))
                 throw new ReviewConflict("Frozen evidence changed.");
             if (evidence["batchId"] is not { } id) continue;
@@ -146,7 +164,7 @@ public sealed partial class HomeworkReview
         }
         var audit = " " + JsonSerializer.Serialize(new
         {
-            source = "mcp", skill = "1.4.0", validation.Mode, requestId, changedPages = validation.Positions,
+            source = "mcp", skill = "1.5.0", validation.Mode, requestId, changedPages = validation.Positions,
             keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
             editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
         });
