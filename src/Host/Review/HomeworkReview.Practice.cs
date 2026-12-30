@@ -52,6 +52,9 @@ public sealed partial class HomeworkReview
         }));
         if (IsWork(operation))
         {
+            if (operation == "feedback" && input.Work?.Question is Guid question &&
+                !paper.Items.Any(i => i.Id == question))
+                throw new ReviewConflict("Unknown practice item.");
             CheckTarget(input.Work, sources.Select(s => s.EditToken).ToArray());
             return Reply(await Queue(scope).Execute(operation, paper.Subject, material.Revision, ct,
                 canStart: paper.State is Practice.Submitted or Practice.Failed));
@@ -59,9 +62,13 @@ public sealed partial class HomeworkReview
         async Task<IResult> Save(Preview[] pages, Validation validation)
         {
             var work = await CheckSubmissionAsync(scope, material.Revision, pages, ct);
+            if (work != null && ReviewWork.ReviewQueueStore.Target(work).Question is Guid question &&
+                !paper.Items.Any(i => i.Id == question && pages.Any(p => !p.Keep &&
+                    p.Position >= i.Region.Start && p.Position <= i.Region.End)))
+                throw new ReviewConflict("The disputed practice item was not revised.");
             ApplyResults(paper, pages);
             if (validation.Comment.Length > 0) paper.Comment = validation.Comment;
-            if (paper.State != Practice.Completed) doc.State = paper.State = Practice.Review;
+            if (paper.State != Practice.Completed) paper.State = Practice.Review;
             if (work != null && input.Work?.Adopt == true && paper.State == Practice.Review)
             {
                 paper.AutoAccepted = paper.Items.Where(i => i.Result?.Outcome is "correct" or "wrong" or "blank" &&
@@ -69,6 +76,7 @@ public sealed partial class HomeworkReview
                         .All(p => p.CoverageStatus != "pending" && p.Complete)).Select(i => i.Id).ToArray();
                 if (paper.AutoAccepted.Length == paper.Items.Count) paper.Confirm("agent:" + scope.Actor);
             }
+            doc.State = paper.State;
             doc.Due = null;
             doc.Write(paper);
             var task = await tasks.SingleAsync(t => t.Id == paper.Id && t.Subject == doc.Subject, ct);
@@ -89,6 +97,9 @@ public sealed partial class HomeworkReview
                 annotation.UpdatedAt = task.UpdatedAt.Value;
             }
             await db.SaveChangesAsync(ct);
+            var persisted = await db.PracticeDocuments.AsNoTracking().SingleAsync(d => d.Id == doc.Id, ct);
+            if (persisted.State != paper.State || persisted.Read<Practice.Paper>().State != persisted.State)
+                throw new ReviewConflict("Practice state readback failed.");
             var saved = await db.HomeworkAnnotations.IgnoreQueryFilters().AsNoTracking().Where(a => a.HomeworkId == input.Id)
                 .ToDictionaryAsync(a => a.SourceImagePath, ct);
             if (pages.Any(p => !saved.TryGetValue(sources[p.Position-1].Key, out var a) ||

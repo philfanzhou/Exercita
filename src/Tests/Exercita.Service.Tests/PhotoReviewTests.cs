@@ -436,43 +436,54 @@ public sealed class PhotoReviewTests
         Assert.True(unscored.GetProperty("gradeDeferred").GetBoolean());
         Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_detail WHERE grade_value IS NULL AND score IS NULL"));
 
-        var pid = Guid.NewGuid();
-        var paper = new Practice.Paper { Id = pid, StudentId = student.ToString(), Subject = 5,
-            Title = "Repractice", State = Practice.Submitted, SubmittedAt = DateTimeOffset.UtcNow, Locators = ["a"],
-            Items = [new(Guid.NewGuid(), 1, [], new(1, 1)), new(Guid.NewGuid(), 2, [], new(1, 1))],
-            Pages = { [1] = new(Guid.NewGuid(), PracticeProviders.Digest(photos.Image)) } };
-        await using (var db = database.Context())
+        foreach (var adopt in new[] { false, true })
         {
-            var doc = new PracticeDocument { Id = pid, Kind = "paper", State = paper.State, StudentId = paper.StudentId, Subject = 5 };
-            doc.Write(paper);
-            db.PracticeDocuments.Add(doc);
-            db.Homeworks.Add(new HomeworkEntity { Id = pid, StudentId = paper.StudentId, Status = 2, Subject = 5,
-                HomeworkType = Practice.Kind, TeacherId = actor, Title = paper.Title });
-            await db.SaveChangesAsync();
+            var pid = Guid.NewGuid();
+            var paper = new Practice.Paper { Id = pid, StudentId = student.ToString(), Subject = 5,
+                Title = "Repractice", State = Practice.Submitted, SubmittedAt = DateTimeOffset.UtcNow, Locators = ["a"],
+                Items = [new(Guid.NewGuid(), 1, [], new(1, 1)), new(Guid.NewGuid(), 2, [], new(1, 1))],
+                Pages = { [1] = new(Guid.NewGuid(), PracticeProviders.Digest(photos.Image)) } };
+            await using (var db = database.Context())
+            {
+                var doc = new PracticeDocument { Id = pid, Kind = "paper", State = paper.State, StudentId = paper.StudentId, Subject = 5 };
+                doc.Write(paper);
+                db.PracticeDocuments.Add(doc);
+                db.Homeworks.Add(new HomeworkEntity { Id = pid, StudentId = paper.StudentId, Status = 2, Subject = 5,
+                    HomeworkType = Practice.Kind, TeacherId = actor, Title = paper.Title });
+                await db.SaveChangesAsync();
+            }
+            var request = new Input(pid, Kind: "repractice");
+            var info = (await Run("context", request)).GetProperty("data");
+            request = request with { Snapshot = info.GetProperty("snapshot").GetString() };
+            var practicePage = (await Run("page", request with { Position = 1 })).GetProperty("data");
+            var prepared = Sample(request, practicePage);
+            var wrongQuestion = (await Preview(prepared with
+            {
+                Readings = [prepared.Readings![0], prepared.Readings[1] with { Question = "3" }]
+            })).GetProperty("data");
+            await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", request with
+                { PreviewTokens = [wrongQuestion.GetProperty("previewToken").GetGuid()] }));
+            var review = (await Preview(prepared)).GetProperty("data");
+            var accepted = (await Run("validate", request with
+                { PreviewTokens = [review.GetProperty("previewToken").GetGuid()] })).GetProperty("data");
+            var save = request with { ValidationToken = accepted.GetProperty("validationToken").GetGuid() };
+            if (adopt)
+            {
+                var ticket = (await Run("claim", request)).GetProperty("data");
+                save = save with { Work = new ReviewWork.Ticket(TaskId: ticket.GetProperty("taskId").GetGuid(),
+                    Lease: ticket.GetProperty("lease").GetGuid(), Adopt: true) };
+            }
+            var receipt2 = (await Run("submit", save)).GetProperty("data");
+            Assert.Equal(adopt ? Practice.Completed : Practice.Review, receipt2.GetProperty("state").GetString());
+            await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", save));
+            await using var verify = database.Context();
+            var persisted = verify.PracticeDocuments.Single(d => d.Id == pid).Read<Practice.Paper>();
+            Assert.Equal(adopt, persisted.ConfirmedAt.HasValue);
+            var reloaded = (await Run("context", new Input(pid, Kind: "repractice"))).GetProperty("data");
+            Assert.Equal(persisted.State, reloaded.GetProperty("state").GetString());
+            Assert.Equal("correct", persisted.Items[0].Result!.Outcome);
+            Assert.Equal("wrong", persisted.Items[1].Result!.Outcome);
+            Assert.Single(verify.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == pid));
         }
-        var request = new Input(pid, Kind: "repractice");
-        var info = (await Run("context", request)).GetProperty("data");
-        request = request with { Snapshot = info.GetProperty("snapshot").GetString() };
-        var practicePage = (await Run("page", request with { Position = 1 })).GetProperty("data");
-        var prepared = Sample(request, practicePage);
-        var wrongQuestion = (await Preview(prepared with
-        {
-            Readings = [prepared.Readings![0], prepared.Readings[1] with { Question = "3" }]
-        })).GetProperty("data");
-        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", request with
-            { PreviewTokens = [wrongQuestion.GetProperty("previewToken").GetGuid()] }));
-        var review = (await Preview(prepared)).GetProperty("data");
-        var accepted = (await Run("validate", request with
-            { PreviewTokens = [review.GetProperty("previewToken").GetGuid()] })).GetProperty("data");
-        var save = request with { ValidationToken = accepted.GetProperty("validationToken").GetGuid() };
-        var receipt2 = (await Run("submit", save)).GetProperty("data");
-        Assert.Equal(Practice.Review, receipt2.GetProperty("state").GetString());
-        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", save));
-        await using var verify = database.Context();
-        var persisted = verify.PracticeDocuments.Single(d => d.Id == pid).Read<Practice.Paper>();
-        Assert.Null(persisted.ConfirmedAt);
-        Assert.Equal("correct", persisted.Items[0].Result!.Outcome);
-        Assert.Equal("wrong", persisted.Items[1].Result!.Outcome);
-        Assert.Single(verify.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == pid));
     }
 }
