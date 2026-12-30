@@ -179,15 +179,23 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             if (string.IsNullOrEmpty(comment) || comment.Length > 80 || comment.Any(char.IsControl) ||
                 comment.Count(c => "。！？!?".Contains(c)) > 2)
                 throw new ReviewConflict("Use a short overall comment of one or two sentences.");
-            HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
+            var needsGrade = homework.GradingType != "CommentOnly" && !input.GradeValue.HasValue;
+            if (!needsGrade)
+                HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
             if (previews.Any(p => !p.Keep && p.CoverageStatus == null))
                 throw new ReviewConflict("Prepare coverage for each changed page.");
-            if (input.GradeValue.HasValue && previews.Any(p => p.CoverageStatus == "pending" || !p.Complete || p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
+            var unresolved = previews.Any(p => p.CoverageStatus == "pending" || !p.Complete ||
+                p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable");
+            if (input.GradeValue.HasValue && unresolved)
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
             var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions);
-            if (positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
+            if (!needsGrade && positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
                 throw new ReviewConflict("Nothing changed.");
-            return Reply(new { validationToken = drafts.Put(snapshot, validation), comment, input.GradeValue,
+            // A teacher can inspect a page-by-page diagnostic without fabricating a score.
+            // Only a fully validated grade may mint a publishable token.
+            string[] blockers = !needsGrade ? [] : unresolved ? ["gradeRequired", "unresolvedEvidence"] : ["gradeRequired"];
+            return Reply(new { ready = !needsGrade, blockers,
+                validationToken = needsGrade ? (Guid?)null : drafts.Put(snapshot, validation), comment, input.GradeValue,
                 pages = previews.Select(p => new { p.Position, action = ActionOf(p), p.Complete, p.CoverageStatus, p.Changed, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
                     warnings = p.Placements.Where(m => m.Flags.Length > 0).Select(m => new { m.Ref, m.Flags }) }) });
         }

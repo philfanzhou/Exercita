@@ -34,3 +34,5 @@ Use revision mode with explicit changedPages, replaceExisting and confirmSummary
 Exercise the photo review suite with HOMEWORK_REFERENCE_TEST_CONNECTION and PRACTICE_TEST_RENDERER. Run the renderer tests as well. Restore the gateway and engine together on rollback. Do not delete stored overlays.
 
 Coordinates use upright image fractions. Touching edges do not overlap. A tall response such as a table on a landscape crop may exceed 45% of the image height if both dimensions fit within 45% of the long side and its height stays within 85% of the image. A real overlap with an error target still requires review. For adjacent correct responses the renderer first tries both gutters, then a small check fully contained within its own answer. It never uses this fallback for a cross.
+
+For scored homework, validation without a grade returns the checked page summaries with ready false, a null validationToken and a gradeRequired blocker. Unresolved positions also report unresolvedEvidence. Never infer a grade from check counts. Numeric submissions still require an allowed value and resolved evidence. A diagnostic cannot be submitted.
