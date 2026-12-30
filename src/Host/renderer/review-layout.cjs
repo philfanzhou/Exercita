@@ -46,8 +46,10 @@ function regions(answers, H) {
   const box = a => ({ x: a.x * W, y: a.y * H, w: a.width * W, h: a.height * H })
   const rows = answers.flatMap(a => {
     const b = box(a)
+    // Mirror the prepared response rule, including tall tables in landscape crops.
+    const tallCrop = a.height > .45 && (a.width > .45 || a.height > .85 || b.h > .45 * W)
     if (!a.ref.trim() || refs.has(a.ref) || !fits(b, H) || b.w < 3 || b.h < .003 * H ||
-        b.w > 1000 || b.h > .45 * H) throw Error('Use unique refs and tight, in-bounds answer boxes.')
+        b.w > W + 1e-6 || tallCrop) throw Error('Use unique refs and tight, in-bounds answer boxes.')
     refs.add(a.ref)
     const locations = a.resolvedTargets || (a.target ? [a.target] : [])
     if (!locations.length) return [{ a, t: b }]

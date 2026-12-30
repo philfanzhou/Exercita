@@ -405,6 +405,25 @@ public sealed class PhotoReviewTests
         Assert.True(corrected.GetProperty("verified").GetBoolean());
         Assert.Equal(4L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_process_log"));
 
+        await using (var setScheme = database.Context())
+        {
+            var scored = setScheme.Homeworks.Single(h => h.Id == id);
+            scored.GradingType = "Points";
+            scored.MaxScore = 100;
+            await setScheme.SaveChangesAsync();
+        }
+        var scoredContext = (await Run("context", new Input(id))).GetProperty("data");
+        var missingGrade = feedback with { Snapshot = scoredContext.GetProperty("snapshot").GetString(),
+            Comment = "Review draft." };
+        var diagnostic = (await Run("validate", missingGrade)).GetProperty("data");
+        Assert.False(diagnostic.GetProperty("ready").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, diagnostic.GetProperty("validationToken").ValueKind);
+        Assert.Equal(9, diagnostic.GetProperty("pages").GetArrayLength());
+        Assert.Equal(new[] { "gradeRequired", "unresolvedEvidence" },
+            diagnostic.GetProperty("blockers").Deserialize<string[]>());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", missingGrade));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", missingGrade with { GradeValue = 85 }));
+
         var pid = Guid.NewGuid();
         var paper = new Practice.Paper { Id = pid, StudentId = student.ToString(), Subject = 5,
             Title = "Repractice", State = Practice.Submitted, SubmittedAt = DateTimeOffset.UtcNow, Locators = ["a"],

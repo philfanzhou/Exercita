@@ -279,3 +279,14 @@ test('a check between two adjacent handwritten responses stays in its own box', 
   assert.ok(check.x - check.size / 2 >= row.x - 1e-9)
   assert.ok(check.x + check.size / 2 <= row.x + row.width + 1e-9)
 })
+
+test('a tall table fits a short landscape crop without permitting oversized regions', async () => {
+  const image = sheet(1950, 1234).toBuffer('image/jpeg').toString('base64')
+  const table = { ref: 'table', x: .584, y: .367, width: .297, height: .456, judgement: 'correct' }
+  const { placements, images } = await render({ image, answers: [table] })
+  assert.equal(placements.length, 1)
+  assert.ok(images[0].length > 0)
+  assert.throws(() => plan([table], sheet(1200, 1800)), /in-bounds/)
+  assert.throws(() => plan([{ ...table, y: 0, height: .95 }], sheet(2000, 600)), /in-bounds/)
+  assert.throws(() => plan([{ ...table, x: 0, width: .7 }], sheet(1950, 1234)), /in-bounds/)
+})
