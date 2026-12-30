@@ -7,8 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Review/manifest.json" LogicalName="Homework.Review.Manifest" />
-    <EmbeddedResource Include="Review/SKILL.md" LogicalName="Homework.Review.Skill" />
     <Content Remove="renderer/node_modules/**" />
     <None Remove="renderer/node_modules/**" />
   </ItemGroup>

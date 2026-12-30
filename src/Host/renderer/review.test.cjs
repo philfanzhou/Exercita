@@ -51,13 +51,13 @@ test('protects adjacent answers and does not mark unclear answers', async () => 
   assert.ok(edge.document.marks[0].x < .92)
 })
 
-test('skill release pins the exact normalized instructions', () => {
-  const { readFileSync } = require('node:fs')
-  const { join } = require('node:path')
-  const { createHash } = require('node:crypto')
-  const manifest = require('../Review/manifest.json')
-  const content = readFileSync(join(__dirname, '../Review/SKILL.md'), 'utf8').replaceAll('\r\n', '\n')
-  assert.equal(manifest.files[0].sha256, createHash('sha256').update(content).digest('hex'))
+test('manual batches remain visible in the preview without becoming machine evidence', async () => {
+  const sample = await render({ example: true })
+  const input = { image: sample.images[0], answers: [] }
+  const blank = await render(input)
+  const mixed = await render({ ...input, preserved: sample.document.marks })
+  assert.notDeepEqual(mixed.images[0], blank.images[0])
+  assert.equal(mixed.document.marks.length, 0)
 })
 
 test('moves an X away from dense ink beside the answer', () => {

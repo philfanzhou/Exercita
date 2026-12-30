@@ -186,6 +186,7 @@ async function render(input) {
   }
   const answers = input.example ? example : input.answers
   const placements = []
+  if (input.preserved?.length) replay(canvas, input.preserved)
   const document = annotate(canvas, answers, placements, input.preferred, input.frozen)
   if (input.before) {
     const prior = createCanvas(canvas.width, canvas.height)

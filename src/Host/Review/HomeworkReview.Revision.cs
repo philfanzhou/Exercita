@@ -54,24 +54,6 @@ public sealed partial class HomeworkReview
             unclear, reason, answers, source, [], Keep: true, CoverageStatus: coverage, Complete: complete || reason != null && groups.Count == 0 && answers.Length == 0);
     }
 
-    private static Answer[] Patch(Preview prior, Input input)
-    {
-        var updates = input.Answers!.ToDictionary(a => a.Ref);
-        var added = input.AddRefs ?? [];
-        var removed = input.RemoveRefs ?? [];
-        var existing = prior.Answers.Select(a => a.Ref).ToHashSet();
-        if (!prior.Complete || added.Concat(removed).Distinct().Count() != added.Length + removed.Length ||
-            !updates.Keys.Except(existing).ToHashSet().SetEquals(added) ||
-            removed.Any(r => !existing.Contains(r) || updates.ContainsKey(r)))
-            throw new ReviewConflict("Use intact evidence, existing refs and explicit addRefs/removeRefs.");
-        if (prior.Answers.Any(a => a.Evidence != null && updates.TryGetValue(a.Ref, out var update) && update.Evidence == null))
-            throw new ReviewConflict("Re-prepare edited evidence before replacing its decision.");
-        var result = prior.Answers.Where(a => !removed.Contains(a.Ref))
-            .Select(a => updates.GetValueOrDefault(a.Ref, a)).Concat(added.Select(r => updates[r])).ToArray();
-        ValidateAnswers(result, input.NoAnswersReason);
-        return result;
-    }
-
     private static (string[] Changed, object[] Frozen) Compare(Preview prior, Answer[] answers)
     {
         var next = answers.ToDictionary(a => a.Ref);
@@ -100,7 +82,7 @@ public sealed partial class HomeworkReview
         {
             var i = positions[j] - 1;
             var page = drafts.Bound<Preview>(bindings[i], tokens[j]);
-            if (page.Position != i + 1 || (mode != "revision" && page.Patched))
+            if (page.Position != i + 1 || page.CoverageStatus == null)
                 throw new ReviewConflict("Regrade requires complete new page previews.");
             merged[i] = page;
         }

@@ -10,17 +10,16 @@ using Microsoft.EntityFrameworkCore;
 namespace Exercita.Host.PhotoReviews;
 
 public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainService domain,
-    WorksheetRenderer renderer, ReviewDrafts drafts, IHttpClientFactory clients)
+    WorksheetRenderer renderer, ReviewDrafts drafts, IHttpClientFactory clients, Exercita.Host.Repractice.PracticeProviders practice)
 {
     public sealed record Scope(Guid Actor, Guid Student, Guid Grant, int[] Subjects, bool Write, Input Body);
     public sealed record Input(Guid Id = default, int? Subject = null, DateOnly? SubmittedOn = null,
         string? Snapshot = null, int Position = 0, Guid PageToken = default, Answer[]? Answers = null,
         string? NoAnswersReason = null, Guid[]? PreviewTokens = null, string? Comment = null,
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
-        Guid? BasePreviewToken = null, Guid? BaseEditToken = null, string[]? RemoveRefs = null,
-        string[]? AddRefs = null, string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
-        Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null, bool CheckOnly = false,
-        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, bool RequireCoverage = false)
+        string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
+        Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null,
+        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0)
     {
         [System.Text.Json.Serialization.JsonIgnore]
         public Inventory? Coverage { get; internal init; }
@@ -47,15 +46,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
         int Width, int Height, Signal[]? Signals = null);
-    internal static readonly string Skill = ReadResource("Skill");
-    internal static readonly string Manifest = ReadResource("Manifest").Trim();
-
-    private static string ReadResource(string name)
-    {
-        using var stream = typeof(HomeworkReview).Assembly.GetManifestResourceStream("Homework.Review." + name)!;
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().ReplaceLineEndings("\n");
-    }
+    private const string Skill = "ruoyu-review/2.0.0";
 
     private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
     {
@@ -70,25 +61,29 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     public async Task<IResult> ExecuteAsync(Scope scope, string operation, CancellationToken ct)
     {
         var input = scope.Body;
+        if (input.Offset < 0 || input.Subject.HasValue && !scope.Subjects.Contains(input.Subject.Value))
+            throw new ReviewConflict("Invalid search scope.");
+        if (operation != "list" && input.Id == Guid.Empty) throw new ReviewConflict("Select a material first.");
+        if (input.Kind != "homework") return await MaterialAsync(scope, operation, ct);
         var submissions = from h in db.Homeworks.AsNoTracking()
                           join d in db.HomeworkDetails.AsNoTracking() on h.Id equals d.HomeworkId
                           where h.StudentId == scope.Student.ToString() && scope.Subjects.Contains(h.Subject)
                               && h.HomeworkType == HomeworkTypeConstants.Normal && (h.Status == 2 || h.Status == 3)
                               && d.SubmittedAt != null
                           select new { h, d };
-        if (operation == "context" && input.Id == Guid.Empty)
+        if (operation == "list")
         {
-            var day = input.SubmittedOn ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).Date);
-            if (day == DateOnly.MinValue || day == DateOnly.MaxValue || input.Subject is < 1 or > 9)
-                throw new ReviewConflict("Invalid submission filters.");
-            var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime();
-            var end = start.AddDays(1);
-            var candidates = await submissions.Where(s => s.d.SubmittedAt >= start && s.d.SubmittedAt < end &&
-                    (input.Subject == null || s.h.Subject == input.Subject))
-                .OrderBy(s => s.h.Id).Select(s => new { s.h.Id, s.h.Subject, s.h.Title, s.h.Status, s.d.SubmittedAt })
-                .ToArrayAsync(ct);
-            if (candidates.Length != 1) return Reply(new { day, candidates, manifest = Manifest, skill = Skill });
-            input = input with { Id = candidates[0].Id };
+            if (input.SubmittedOn is {} day)
+            {
+                if (day == DateOnly.MinValue || day == DateOnly.MaxValue) throw new ReviewConflict("Invalid date.");
+                var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime();
+                var end = start.AddDays(1);
+                submissions = submissions.Where(s => s.d.SubmittedAt >= start && s.d.SubmittedAt < end);
+            }
+            var candidates = await submissions.Where(s => input.Subject == null || s.h.Subject == input.Subject)
+                .OrderByDescending(s => s.d.SubmittedAt).ThenBy(s => s.h.Id).Skip(input.Offset).Take(101)
+                .Select(s => new { s.h.Id, s.h.Subject, s.h.Title, s.h.Status, s.d.SubmittedAt }).ToArrayAsync(ct);
+            return Reply(new { candidates = candidates.Take(100), next = candidates.Length > 100 ? input.Offset + 100 : (int?)null });
         }
 
         await using var tx = operation == "submit"
@@ -142,7 +137,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             var sample = await RenderAsync(new { action = "homework-review", example = true }, ct);
             return Reply(new
             {
-                skill = Skill, manifest = Manifest, sample.Example,
+                input.Kind, sample.Example,
                 reviewPolicy = new { version = "review-2", coverage = "coverage-1", visual = VisualReading.Version,
                     assignmentVersion = homework.AssignmentVersion, pageOrder = "submission",
                     scopes = new[] { "required", "attempted", "excluded", "uncertain" },
@@ -159,39 +154,11 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         if (snapshot != input.Snapshot) throw new ReviewConflict("Submission changed. Reload review context.");
         if (operation is "page" or "preview" or "prepare")
         {
-            var page = operation != "page" ? drafts.Get<Page>(input.PageToken, snapshot) : null;
-            var position = page?.Position ?? input.Position;
-            if (position < 1 || position > paths.Count) throw new ReviewConflict("Invalid page.");
-            var path = paths[position - 1];
             using var client = clients.CreateClient("review-images");
-            var image = await client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
-                Uri.EscapeDataString(path), ct);
-            if (image is not [255, 216, ..] || image.Length > 16 * 1024 * 1024)
-                throw new ReviewConflict("Unreadable original.");
-            var hash = Convert.ToHexString(SHA256.HashData(image));
-            if (page == null)
-            {
-                if (input.Crop != null && !ValidBox(input.Crop)) throw new ReviewConflict("Invalid crop.");
-                var size = await RenderAsync(new { action = "homework-review", image, measure = true, input.Crop }, ct);
-                if (input.Crop != null)
-                    return Reply(new { position, input.Crop, size.Width, size.Height,
-                        coordinates = "map local fractions through crop to upright page" }, size.Images);
-                return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height, size.Signals ?? [])), size.Signals,
-                    size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
-                    previousDocument = previous.GetValueOrDefault(path)?.DocumentJson }, Convert.ToBase64String(image));
-            }
-            if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
-            if (operation == "prepare" || input.Readings != null || input.DraftToken != null || input.CheckOnly ||
-                input.Regions != null || input.Repair || input.Resolutions != null)
-            {
-                var result = Prepare(operation, snapshot, input, page, paths.Count);
-                if (result.Reply != null) return result.Reply;
-                input = result.Input;
-            }
-            else if (input.Answers?.Any(a => a?.Basis != null || a?.Follows != null) == true)
-                throw new ReviewConflict("Supply readings or draftToken with evidence.");
-            return await PreviewAsync(snapshot, position, image, hash, page, input,
-                saved[position - 1], pages[position - 1].editToken, bindings[position - 1], ct);
+            return await ProcessPageAsync(operation, input, snapshot, saved, bindings,
+                paths.Select(path => previous.GetValueOrDefault(path)?.DocumentJson).ToArray(),
+                position => client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
+                    Uri.EscapeDataString(paths[position - 1]), ct), ct);
         }
         if (operation == "validate")
         {
@@ -213,7 +180,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 comment.Count(c => "。！？!?".Contains(c)) > 2)
                 throw new ReviewConflict("Use a short overall comment of one or two sentences.");
             HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
-            if (input.RequireCoverage && previews.Any(p => !p.Keep && p.CoverageStatus == null))
+            if (previews.Any(p => !p.Keep && p.CoverageStatus == null))
                 throw new ReviewConflict("Prepare coverage for each changed page.");
             if (input.GradeValue.HasValue && previews.Any(p => p.CoverageStatus == "pending" || !p.Complete || p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable"))
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
@@ -230,5 +197,36 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, requestId, ct);
         await tx!.CommitAsync(ct);
         return receipt;
+    }
+
+    private async Task<IResult> ProcessPageAsync(string operation, Input input, string snapshot, Preview?[] saved,
+        string[] bindings, string?[] documents, Func<int, Task<byte[]>> fetch, CancellationToken ct)
+    {
+        var page = operation != "page" ? drafts.Get<Page>(input.PageToken, snapshot) : null;
+        var position = page?.Position ?? input.Position;
+        if (position < 1 || position > documents.Length) throw new ReviewConflict("Invalid page.");
+        var image = await fetch(position);
+        if (image is not ([255, 216, ..] or [137, 80, 78, 71, ..]) || image.Length > 16 * 1024 * 1024)
+            throw new ReviewConflict("Unreadable original.");
+        var hash = Convert.ToHexString(SHA256.HashData(image));
+        if (page == null)
+        {
+            if (input.Crop != null && !ValidBox(input.Crop)) throw new ReviewConflict("Invalid crop.");
+            var size = await RenderAsync(new { action = "homework-review", image, measure = true, input.Crop }, ct);
+            if (input.Crop != null)
+                return Reply(new { position, input.Crop, size.Width, size.Height,
+                    coordinates = "map local fractions through crop to upright page" }, size.Images);
+            return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height, size.Signals ?? [])), size.Signals,
+                size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
+                previousDocument = documents[position - 1] }, Convert.ToBase64String(image));
+        }
+        if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");
+        if (operation == "preview" && (input.DraftToken == null || input.Readings != null || input.Answers != null ||
+            input.Regions != null || input.Repair || input.Resolutions != null || input.NoAnswersReason != null))
+            throw new ReviewConflict("Preview only a prepared draft.");
+        var result = Prepare(operation, snapshot, input, page, documents.Length);
+        if (result.Reply != null) return result.Reply;
+        return await PreviewAsync(snapshot, position, image, hash, page, result.Input,
+            saved[position - 1], documents[position - 1], bindings[position - 1], ct);
     }
 }

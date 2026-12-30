@@ -116,8 +116,7 @@ public sealed partial class HomeworkReview
         Draft? prior)
     {
         var checkpoint = prior?.Checkpoint;
-        if (input.BaseEditToken.HasValue || input.BasePreviewToken.HasValue ||
-            prior != null && (checkpoint == null || input.Regions != null) ||
+        if (prior != null && (checkpoint == null || input.Regions != null) ||
             prior == null && (input.Regions == null || input.Repair || input.DraftToken != null) ||
             !input.Repair && (input.Resolutions != null || prior != null && input.Readings != null))
             throw new ReviewConflict("Start a new coverage draft or repair the supplied draft.");
@@ -169,7 +168,7 @@ public sealed partial class HomeworkReview
             .Where(g => resolutions.All(r => r.Id != g.Id)).ToArray();
         var draft = new Draft(page, positions);
         var issues = new List<string>();
-        var checking = operation == "prepare" || input.CheckOnly;
+        var checking = operation == "prepare";
         var active = positions.Where(p => p.Reading.Scope != "excluded").ToArray();
         var incomplete = checking && (decisions is null or { Length: 0 }) && active.Length != 0;
         var answers = incomplete ? [] : Assess(draft, decisions ?? [], issues);
@@ -187,7 +186,7 @@ public sealed partial class HomeworkReview
             return (Reply(new { draftToken = drafts.Put(snapshot, next), positions, coverage = inventory,
                 issues, ready, remainingRepairs = 2 - round }), input);
         }
-        if (!ready) throw new ReviewConflict("Unresolved coverage or evidence. Run checkOnly first.");
+        if (!ready) throw new ReviewConflict("Unresolved coverage or evidence. Run prepare_review first.");
         return (null, input with { Answers = answers, Coverage = inventory,
             NoAnswersReason = answers.Length > 0 ? null : pending > 0 ? "unreadable" : input.NoAnswersReason ?? "promptOnly",
             Excluded = positions.Where(p => p.Reading.Scope == "excluded").ToArray() });
