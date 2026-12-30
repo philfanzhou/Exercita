@@ -44,6 +44,5 @@ COPY --from=build /app/publish .
 # Renderer scripts change independently of Chromium and the .NET publish output, so they stay
 # in the last layer to keep the browser install cached across such edits.
 COPY src/Host/renderer/*.cjs /app/renderer/
-COPY src/Host/Review/manifest.json src/Host/Review/SKILL.md /app/Review/
 
 ENTRYPOINT ["dotnet", "Exercita.Host.dll"]
