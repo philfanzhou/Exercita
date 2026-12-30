@@ -33,6 +33,14 @@ public static class ReviewRoutes
     {
         services.AddSingleton<ReviewDrafts>();
         services.AddScoped<HomeworkReview>();
+        services.AddHttpClient("material-review", client =>
+        {
+            client.BaseAddress = new Uri(configuration["Repractice:EmendaUrl"] ?? "http://localhost:5007");
+            client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", configuration["Repractice:EmendaKey"]);
+            client.DefaultRequestHeaders.Add("X-Material-Review", configuration["MaterialReview:Key"]);
+            client.MaxResponseContentBufferSize = 48 * 1024 * 1024;
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+            new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.AddHttpClient("review-images", client =>
         {
             client.BaseAddress = new Uri(configuration["StudentService:Url"] ?? "http://localhost:5005");
@@ -49,7 +57,7 @@ public static class ReviewRoutes
 
     public static void MapHomeworkReview(this WebApplication app)
     {
-        app.MapPost("/internal/homework-review/{operation}", async (string operation, HttpContext http,
+        app.MapPost("/internal/material-review/{operation}", async (string operation, HttpContext http,
             HomeworkReview service, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
@@ -60,8 +68,6 @@ public static class ReviewRoutes
                 return Results.Unauthorized();
             try
             {
-                if (operation == "skill")
-                    return Results.Json(new { skill = HomeworkReview.Skill, manifest = HomeworkReview.Manifest });
                 var scope = await http.Request.ReadFromJsonAsync<HomeworkReview.Scope>(Options, ct);
                 if (scope?.Body == null || scope.Student == Guid.Empty || scope.Actor == Guid.Empty ||
                     scope.Grant == Guid.Empty || scope.Subjects is not { Length: > 0 and <= 9 } ||

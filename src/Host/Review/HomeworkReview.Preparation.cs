@@ -95,28 +95,6 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Do not supply server evidence.");
         var prior = input.DraftToken is Guid key ? drafts.Get<Draft>(key, snapshot) : null;
         if (prior != null && prior.Source != page) throw new ReviewConflict("Draft belongs to another page.");
-        if (prior?.Checkpoint != null || input.Regions != null || input.Repair || input.Resolutions != null)
-            return Cover(operation, snapshot, input, page, count, prior);
-        if (input.Readings != null && input.DraftToken != null)
-            throw new ReviewConflict("Choose readings or draftToken.");
-        var draft = prior ??
-            ReadPositions(input.Readings ?? [], page, snapshot, count);
-        if (draft.Source != page) throw new ReviewConflict("Draft belongs to another page.");
-        if (operation == "prepare" && input.Answers == null ||
-            input.CheckOnly && input.Answers is { Length: 0 } && draft.Positions.Any(p => p.Reading.Scope != "excluded"))
-            return (Reply(new { draftToken = input.DraftToken ?? drafts.Put(snapshot, draft), draft.Positions }), input);
-        var issues = new List<string>();
-        var answers = Assess(draft, input.Answers ?? [], issues);
-        if (answers.Length == 0 && input.NoAnswersReason == null && operation == "preview")
-            input = input with { NoAnswersReason = "promptOnly" };
-        if (operation == "prepare" || input.CheckOnly)
-            return (Reply(new { draftToken = input.DraftToken ?? drafts.Put(snapshot, draft), draft.Positions,
-                issues, ready = issues.Count == 0 }), input);
-        if (issues.Count > 0)
-        {
-            var message = string.Join(", ", issues.Take(3));
-            throw new ReviewConflict(message[..Math.Min(195, message.Length)]);
-        }
-        return (null, input with { Answers = answers, Excluded = draft.Positions.Where(p => p.Reading.Scope == "excluded").ToArray() });
+        return Cover(operation, snapshot, input, page, count, prior);
     }
 }

@@ -1,9 +1,12 @@
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Text.Json;
 using Exercita.Database;
 using Exercita.Database.Entities;
 using Exercita.Database.Repositories;
+using Exercita.Domain.Models;
 using Exercita.Domain.Repositories;
+using PracticeProviders = Exercita.Host.Repractice.PracticeProviders;
 using Exercita.Domain.Services;
 using Exercita.Host.PhotoReviews;
 using Exercita.Host.Worksheets;
@@ -151,24 +154,48 @@ public sealed class PhotoReviewTests
                 new HomeworkProcessLogRepository(db), new HomeworkDailySubmissionRepository(db),
                 fail ? new RejectReview(db) : new UnitOfWork(db),
                 NullLogger<HomeworkDomainService>.Instance, new HomeworkAnnotationRepository(db));
-            var service = new HomeworkReview(db, domain, renderer, drafts, photos);
+            var service = new HomeworkReview(db, domain, renderer, drafts, photos,
+                new PracticeProviders(photos, new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["Repractice:StudentUrl"] = "http://photos.invalid",
+                        ["Repractice:StudentKey"] = "test" }).Build(), renderer));
             var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation == "submit", input),
                 operation, default);
             return result is IValueHttpResult response
                 ? JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web) : default;
         }
         Assert.Equal(JsonValueKind.Undefined, (await Run("context", new Input(id), 4)).ValueKind);
-        var context = await Run("context", new Input(Subject: 5, SubmittedOn: new DateOnly(2026, 1, 2)));
+        var list = await Run("list", new Input(Subject: 5, SubmittedOn: new DateOnly(2026, 1, 2)));
+        Assert.Equal(id, list.GetProperty("data").GetProperty("candidates")[0].GetProperty("id").GetGuid());
+        var context = await Run("context", new Input(id));
         var data = context.GetProperty("data");
-        Assert.Contains("ruoyu-homework-review", data.GetProperty("skill").GetString());
+        Assert.Equal("homework", data.GetProperty("kind").GetString());
         photos.Image = context.GetProperty("images")[0].GetBytesFromBase64();
         var start = new Input(id, Snapshot: data.GetProperty("snapshot").GetString());
         var tokens = new List<Guid>();
+        async Task<JsonElement> Preview(Input value)
+        {
+            var check = (await Run("prepare", value)).GetProperty("data");
+            Assert.True(check.GetProperty("ready").GetBoolean(), check.GetRawText());
+            return await Run("preview", new Input(value.Id, Kind: value.Kind, Snapshot: value.Snapshot, PageToken: value.PageToken,
+                DraftToken: check.GetProperty("draftToken").GetGuid()));
+        }
+        Input Sample(Input value, JsonElement photo) => value with
+        {
+            PageToken = photo.GetProperty("pageToken").GetGuid(), Regions = [],
+            Readings = [new("1", "1", "attempted", new(.44, .19, .08, .13), "8"),
+                new("2", "2", "attempted", new(.44, .65, .08, .13), "10")],
+            Answers = [new("1", "correct"), new("2", "wrong", Hint: "Subtract.", Correction: "4",
+                Reason: "Subtract.", Basis: new("quantity", "Subtract.", "7 minus 3", Calculation: new(7, "-", 3, 4)))]
+        };
         for (var i = 1; i <= paths.Count; i++)
         {
             var page = (await Run("page", start with { Position = i })).GetProperty("data");
-            var input = start with { PageToken = page.GetProperty("pageToken").GetGuid(),
-                Answers = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web) };
+            var input = Sample(start, page);
+            if (i == 1)
+            {
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", input));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", input with { Regions = null }));
+            }
             if (i == 9)
             {
                 var crop = await Run("page", start with { Position = i, Crop = new Target(.3, .3, .3, .5) });
@@ -184,36 +211,36 @@ public sealed class PhotoReviewTests
                 ];
                 var line = new[] { 1, 2, 4, 5 }.Select(n => new Reading(n.ToString(), n.ToString(),
                     "attempted", new(.2, .1 * n, .08, .03), "A")).ToArray();
-                var skipped = (await Run("preview", input with { CheckOnly = true, Readings = line,
+                var skipped = (await Run("prepare", input with { Readings = line,
                     Regions = [], Answers = line.Select(p => new Answer(p.Ref, "correct")).ToArray() })).GetProperty("data");
                 Assert.Equal("3", skipped.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("missing")[0].GetString());
-                var inventory = input with { CheckOnly = true, Readings = [readings[0]],
+                var inventory = input with { Readings = [readings[0]],
                     Regions = [new("col", new(0, 0, 1, 1), "Two numbered rows", ["1", "2"])],
                     Answers = [new("1", "correct")] };
-                var partial = (await Run("preview", inventory)).GetProperty("data");
+                var partial = (await Run("prepare", inventory)).GetProperty("data");
                 Assert.False(partial.GetProperty("ready").GetBoolean());
                 var missing = partial.GetProperty("coverage").GetProperty("gaps")[0];
                 Assert.Equal("2", missing.GetProperty("missing")[0].GetString());
-                var delta = input with { DraftToken = partial.GetProperty("draftToken").GetGuid(),
-                    CheckOnly = true, Repair = true, Readings = [readings[1]], Answers = [new("2", "correct")] };
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with { Readings = [readings[0]] }));
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with { Readings = [],
+                var delta = input with { Regions = null, DraftToken = partial.GetProperty("draftToken").GetGuid(),
+                    Repair = true, Readings = [readings[1]], Answers = [new("2", "correct")] };
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", delta with { Readings = [readings[0]] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", delta with { Readings = [],
                     Answers = [], Resolutions = [new("col", "noResponse", "Ignore")] }));
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", delta with
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", delta with
                     { Readings = [readings[1] with { Box = top }] }));
                 await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", input with { DraftToken = delta.DraftToken, Answers = [] }));
-                var repaired = (await Run("preview", delta)).GetProperty("data");
+                var repaired = (await Run("prepare", delta)).GetProperty("data");
                 Assert.True(repaired.GetProperty("ready").GetBoolean());
                 Assert.Equal("complete", repaired.GetProperty("coverage").GetProperty("status").GetString());
-                var final = (await Run("preview", input with { DraftToken = repaired.GetProperty("draftToken").GetGuid(),
-                    Answers = [] })).GetProperty("data");
+                var final = (await Run("preview", new Input(id, Snapshot: start.Snapshot, PageToken: input.PageToken,
+                    DraftToken: repaired.GetProperty("draftToken").GetGuid()))).GetProperty("data");
                 Assert.Equal(2, final.GetProperty("checks").GetInt32());
-                var blank = (await Run("preview", input with { CheckOnly = true, Regions = [], Answers = [] })).GetProperty("data");
+                var blank = (await Run("prepare", input with { Regions = [], Readings = [], Answers = [] })).GetProperty("data");
                 Assert.False(blank.GetProperty("ready").GetBoolean());
                 var emptyId = blank.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("id").GetString()!;
                 Assert.Equal("$page", emptyId);
                 Assert.Equal(1, blank.GetProperty("coverage").GetProperty("gaps")[0].GetProperty("box").GetProperty("height").GetDouble());
-                var unresolved = (await Run("preview", input with { Repair = true, CheckOnly = true, Answers = [],
+                var unresolved = (await Run("prepare", input with { Repair = true, Readings = [], Regions = null, Answers = [],
                     DraftToken = blank.GetProperty("draftToken").GetGuid(), Resolutions = [new(emptyId, "pending", "Unreadable")] })).GetProperty("data");
                 Assert.Equal("pending", unresolved.GetProperty("coverage").GetProperty("status").GetString());
                 var prep = input with { Readings = readings, Answers = null };
@@ -222,29 +249,30 @@ public sealed class PhotoReviewTests
                     Reason: "Subtract.", Basis: new("quantity", "Subtract.", "7 minus 3", Calculation: new(7, "-", 3, 4)));
                 var consequence = decision with { Ref = "work", Follows = "2", Hint = null };
                 Answer good = new("1", "correct");
-                var graded = input with { DraftToken = draft.GetProperty("draftToken").GetGuid(),
+                var graded = input with { Regions = null, Readings = null, DraftToken = draft.GetProperty("draftToken").GetGuid(),
                     Answers = [good, decision, consequence] };
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", graded with
                     { PageToken = other.GetProperty("pageToken").GetGuid() }));
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with { Answers = [good] }));
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", graded with
-                    { Answers = [good, decision with { Follows = "work" }, consequence] }));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", graded with { Answers = [good] }));
+                var cycle = (await Run("prepare", graded with
+                    { Answers = [good, decision with { Follows = "work" }, consequence] })).GetProperty("data");
+                Assert.False(cycle.GetProperty("ready").GetBoolean());
                 var invalid = decision with { Correction = "10", Basis = new("quantity", "wrong",
                     Calculation: new(7, "-", 3, 5)) };
-                var checkOnly = (await Run("preview", graded with { CheckOnly = true,
+                var checkOnly = (await Run("prepare", graded with {
                     Answers = [good, invalid, consequence] })).GetProperty("data");
                 Assert.False(checkOnly.GetProperty("ready").GetBoolean());
                 Assert.Equal(3, checkOnly.GetProperty("issues").GetArrayLength());
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", prep with
+                Assert.False((await Run("prepare", prep with
                 {
                     Readings = [new("2", "2", "attempted", bottom, "5 min")],
                     Answers = [decision with { Correction = "300 s" }]
-                }));
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", prep with
+                })).GetProperty("data").GetProperty("ready").GetBoolean());
+                Assert.False((await Run("prepare", prep with
                 {
                     Readings = [new("2", "2", "required", bottom, State: "blank_answer_line")],
                     Answers = [decision with { Judgement = "missing" }]
-                }));
+                })).GetProperty("data").GetProperty("ready").GetBoolean());
                 var pending = await Run("prepare", prep with
                 {
                     Readings = [new("2", "2", "attempted", bottom, "met", Fragments: [new("insertion", bottom)])]
@@ -253,19 +281,19 @@ public sealed class PhotoReviewTests
                     .GetProperty("reading").GetProperty("state").GetString());
                 input = graded;
             }
-            var preview = (await Run("preview", input)).GetProperty("data");
+            var preview = (await Preview(input)).GetProperty("data");
             Assert.Equal(960, page.GetProperty("width").GetInt32());
             Assert.Equal(2, preview.GetProperty("placements").GetArrayLength());
             var first = preview.GetProperty("previewToken").GetGuid();
             if (i == 1)
             {
                 var change = input.Answers![1] with { Hint = "Subtract", Target = new Target(.47, .68, .01, .04) };
-                var patch = input with { BasePreviewToken = first, Answers = [change] };
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", patch with { Answers = [change with { Ref = "unknown" }] }));
-                preview = (await Run("preview", patch)).GetProperty("data");
+                var patch = input with { Answers = [input.Answers![0], change] };
+                await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", patch with { Answers = [change with { Ref = "unknown" }] }));
+                preview = (await Preview(patch)).GetProperty("data");
                 Assert.Equal(1, preview.GetProperty("checks").GetInt32());
                 Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
-                await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", patch));
+                Assert.NotEqual(first, preview.GetProperty("previewToken").GetGuid());
             }
             if (i == 2)
             {
@@ -275,8 +303,8 @@ public sealed class PhotoReviewTests
                     Targets = [new(Anchor: new Target(.439, .67, .017, .04), Relation: "above"),
                                new(Anchor: new Target(.478, .68, .02, .06), Relation: "after")]
                 };
-                var patch = input with { BasePreviewToken = first, Answers = [group] };
-                var result = await Run("preview", patch);
+                var patch = input with { Answers = [input.Answers![0], group] };
+                var result = await Preview(patch);
                 preview = result.GetProperty("data");
                 var placement = preview.GetProperty("placements")[1];
                 Assert.Equal(2, placement.GetProperty("resolvedTargets").GetArrayLength());
@@ -311,12 +339,11 @@ public sealed class PhotoReviewTests
         var revision = new Input(id, Snapshot: current.GetProperty("snapshot").GetString(),
             Mode: "revision", ReplaceExisting: true, ConfirmSummary: true, ChangedPages: [2], Comment: "Correction.");
         var photo = (await Run("page", revision with { Position = 2 })).GetProperty("data");
-        var items = data.GetProperty("example").Deserialize<Answer[]>(JsonSerializerOptions.Web)!;
-        var changePage = revision with { BaseEditToken = baseline[1].GetProperty("editToken").GetGuid(),
-            PageToken = photo.GetProperty("pageToken").GetGuid(), Answers = [items[1] with { Hint = "Check minus." }] };
-        await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", changePage with { BaseEditToken = Guid.NewGuid() }));
-        await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", changePage with { RemoveRefs = ["unknown"] }));
-        var changed = (await Run("preview", changePage)).GetProperty("data");
+        var changePage = Sample(revision, photo);
+        var items = changePage.Answers!;
+        changePage = changePage with { Answers = [items[0], items[1] with { Hint = "Check minus." }] };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("preview", changePage));
+        var changed = (await Preview(changePage)).GetProperty("data");
         Assert.Equal(1, changed.GetProperty("frozenCount").GetInt32());
         var check = revision with { PreviewTokens = [changed.GetProperty("previewToken").GetGuid()] };
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", check with { ConfirmSummary = false }));
@@ -338,11 +365,11 @@ public sealed class PhotoReviewTests
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", check with { Snapshot = feedback.Snapshot }));
         // A preview bound to its source and version survives a concurrent summary-only edit.
         var samePage = (await Run("page", feedback with { Position = 2 })).GetProperty("data");
-        var nextPreview = (await Run("preview", feedback with
+        var next = Sample(feedback, samePage);
+        var nextPreview = (await Preview(next with
         {
-            PageToken = samePage.GetProperty("pageToken").GetGuid(),
-            BaseEditToken = refreshed.GetProperty("pages")[1].GetProperty("editToken").GetGuid(),
-            Answers = [items[0] with { Judgement = "unclear" }]
+            Readings = [next.Readings![0] with { Contested = true }, next.Readings[1]],
+            Answers = [items[0] with { Judgement = "unclear" }, items[1]]
         })).GetProperty("data");
         var stale = feedback with { ChangedPages = [2], PreviewTokens = [nextPreview.GetProperty("previewToken").GetGuid()] };
         var stalePlan = (await Run("validate", stale)).GetProperty("data");
@@ -361,5 +388,44 @@ public sealed class PhotoReviewTests
             ValidationToken: rebased.GetProperty("validationToken").GetGuid()))).GetProperty("data");
         Assert.True(corrected.GetProperty("verified").GetBoolean());
         Assert.Equal(4L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_process_log"));
+
+        var pid = Guid.NewGuid();
+        var paper = new Practice.Paper { Id = pid, StudentId = student.ToString(), Subject = 5,
+            Title = "Repractice", State = Practice.Submitted, SubmittedAt = DateTimeOffset.UtcNow, Locators = ["a"],
+            Items = [new(Guid.NewGuid(), 1, [], new(1, 1)), new(Guid.NewGuid(), 2, [], new(1, 1))],
+            Pages = { [1] = new(Guid.NewGuid(), PracticeProviders.Digest(photos.Image)) } };
+        await using (var db = database.Context())
+        {
+            var doc = new PracticeDocument { Id = pid, Kind = "paper", State = paper.State, StudentId = paper.StudentId, Subject = 5 };
+            doc.Write(paper);
+            db.PracticeDocuments.Add(doc);
+            db.Homeworks.Add(new HomeworkEntity { Id = pid, StudentId = paper.StudentId, Status = 2, Subject = 5,
+                HomeworkType = Practice.Kind, TeacherId = actor, Title = paper.Title });
+            await db.SaveChangesAsync();
+        }
+        var request = new Input(pid, Kind: "repractice");
+        var info = (await Run("context", request)).GetProperty("data");
+        request = request with { Snapshot = info.GetProperty("snapshot").GetString() };
+        var practicePage = (await Run("page", request with { Position = 1 })).GetProperty("data");
+        var prepared = Sample(request, practicePage);
+        var wrongQuestion = (await Preview(prepared with
+        {
+            Readings = [prepared.Readings![0], prepared.Readings[1] with { Question = "3" }]
+        })).GetProperty("data");
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", request with
+            { PreviewTokens = [wrongQuestion.GetProperty("previewToken").GetGuid()] }));
+        var review = (await Preview(prepared)).GetProperty("data");
+        var accepted = (await Run("validate", request with
+            { PreviewTokens = [review.GetProperty("previewToken").GetGuid()] })).GetProperty("data");
+        var save = request with { ValidationToken = accepted.GetProperty("validationToken").GetGuid() };
+        var receipt2 = (await Run("submit", save)).GetProperty("data");
+        Assert.Equal(Practice.Review, receipt2.GetProperty("state").GetString());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", save));
+        await using var verify = database.Context();
+        var persisted = verify.PracticeDocuments.Single(d => d.Id == pid).Read<Practice.Paper>();
+        Assert.Null(persisted.ConfirmedAt);
+        Assert.Equal("correct", persisted.Items[0].Result!.Outcome);
+        Assert.Equal("wrong", persisted.Items[1].Result!.Outcome);
+        Assert.Single(verify.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == pid));
     }
 }
