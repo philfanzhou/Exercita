@@ -22,3 +22,5 @@ Exercita 负责作业布置、学生提交、教师评审和周期性打卡。
 ## Paper-based mistake re-practice
 
 [Commands, state, configuration and verification](modules/Homework/Repractice.md)
+
+- [Review dispatch](modules/review-signals.md)
