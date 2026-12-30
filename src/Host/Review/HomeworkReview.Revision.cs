@@ -72,11 +72,13 @@ public sealed partial class HomeworkReview
         return (changed, frozen);
     }
 
-    private Preview[] Collect(Guid[]? tokens, int[] positions, Preview?[] saved, string[] bindings, string mode)
+    private Preview[] Collect(Guid[]? tokens, int[] positions, Preview?[] saved, string[] bindings, PageAudit[]? audits)
     {
         if (tokens == null || positions.Length != tokens.Length ||
             !positions.SequenceEqual(positions.Distinct().Order()) || positions.Any(i => i < 1 || i > saved.Length))
             throw new ReviewConflict("Use one latest token per changed page in submission order.");
+        if (audits != null && audits.Length != tokens.Length)
+            throw new ReviewConflict("Supply one audit per changed page in preview order.");
         var merged = saved.ToArray();
         for (var j = 0; j < positions.Length; j++)
         {
@@ -84,7 +86,7 @@ public sealed partial class HomeworkReview
             var page = drafts.Bound<Preview>(bindings[i], tokens[j]);
             if (page.Position != i + 1 || page.CoverageStatus == null)
                 throw new ReviewConflict("Regrade requires complete new page previews.");
-            merged[i] = page;
+            merged[i] = audits == null ? page : Audited(page, tokens[j], audits[j]);
         }
         var pages = merged.Select((p, i) => p ??
             throw new ReviewConflict($"Page {i + 1} needs a preview.")).ToArray();

@@ -59,7 +59,8 @@ public sealed partial class HomeworkReview
             a.Ref, a.Judgement, a.X, a.Y, a.Width, a.Height, a.Hint, a.HintX, a.HintY, a.TargetKind,
             a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes, geometry[a.Ref].Expanded
         });
-        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preserved, frozen,
+        var detailRefs = SelectDetails(input, answers);
+        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preserved, frozen, detailRefs,
             before = patch ? JsonNode.Parse(saved!.Document)!["marks"] : null }, ct);
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
@@ -101,7 +102,7 @@ public sealed partial class HomeworkReview
             var previousAnswer = prior?.OfType<JsonObject>().FirstOrDefault(x => x["ref"]?.ToString() == reference);
             if (previousAnswer != null && !changed.Contains(reference))
             {
-                foreach (var name in new[] { "evidenceId", "revision", "quality", "reviewRunId" })
+                foreach (var name in new[] { "evidenceId", "revision", "quality", "reviewRunId", "audit" })
                     if (previousAnswer.ContainsKey(name)) node[name] = previousAnswer[name]?.DeepClone();
                 continue;
             }
@@ -121,7 +122,7 @@ public sealed partial class HomeworkReview
         var page = new Preview(position, json, checks, crosses, unclear,
             input.NoAnswersReason, answers, hash, render.Placements, Changed: changed, Patched: patch, CoverageStatus: input.Coverage?.Status);
         var previewToken = drafts.SetPreview(snapshot, position, page, null, binding);
-        return Reply(new { position, previewToken, changed, coverage = input.Coverage, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
+        return Reply(new { position, previewToken, previewHash = PreviewHash(page, previewToken), changed, coverage = input.Coverage, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
             render.Placements, warnings = render.Placements.Where(p => p.Flags.Length > 0)
                 .Select(p => new { p.Ref, p.Flags, p.DetailIndex }) }, render.Images);
     }

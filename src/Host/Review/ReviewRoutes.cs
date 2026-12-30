@@ -68,6 +68,10 @@ public static class ReviewRoutes
                 return Results.Unauthorized();
             try
             {
+                // Only whole-submission validation carries audit receipts for up to 100 pages.
+                if (operation == "validate" &&
+                    http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                    limit.MaxRequestBodySize = 1152 * 1024;
                 var scope = await http.Request.ReadFromJsonAsync<HomeworkReview.Scope>(Options, ct);
                 if (scope?.Body == null || scope.Student == Guid.Empty || scope.Actor == Guid.Empty ||
                     scope.Grant == Guid.Empty || scope.Subjects is not { Length: > 0 and <= 9 } ||

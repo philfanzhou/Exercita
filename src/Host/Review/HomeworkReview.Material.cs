@@ -138,14 +138,14 @@ public sealed partial class HomeworkReview
                 mode != "revision" && input.ChangedPages != null)
                 throw new ReviewConflict("Use comment-only mode. A replacement needs replaceExisting and a revision needs confirmSummary and changedPages.");
             var positions = input.ChangedPages ?? Enumerable.Range(1, saved.Length).ToArray();
-            var pages = Collect(input.PreviewTokens, positions, saved, bindings, mode);
+            var pages = Collect(input.PreviewTokens, positions, saved, bindings, input.Audits);
             var comment = input.Comment?.Trim() ?? "";
             if (comment.Length > 80 || comment.Any(char.IsControl)) throw new ReviewConflict("Shorten the comment.");
             if (paper != null) ApplyResults(paper, pages);
             return Reply(new
             {
                 validationToken = save == null ? (Guid?)null :
-                    drafts.Put(snapshot, new Validation(input.PreviewTokens!, comment, null, mode, positions)),
+                    drafts.Put(snapshot, new Validation(input.PreviewTokens!, comment, null, mode, positions, Audits: input.Audits)),
                 previewOnly = save == null, commentSavedOnSubmit = paper != null && comment.Length > 0,
                 pages = pages.Select(p => new { p.Position, action = ActionOf(p), p.Checks, p.Crosses, p.Unclear,
                     p.NoAnswersReason, p.CoverageStatus, p.Complete, p.Changed })
@@ -153,6 +153,6 @@ public sealed partial class HomeworkReview
         }
         if (operation != "submit" || save == null) return Results.NotFound();
         var validation = drafts.Get<Validation>(input.ValidationToken, snapshot);
-        return await save(Collect(validation.Tokens, validation.Positions, saved, bindings, validation.Mode), validation);
+        return await save(Collect(validation.Tokens, validation.Positions, saved, bindings, validation.Audits), validation);
     }
 }
