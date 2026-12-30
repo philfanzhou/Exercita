@@ -201,6 +201,22 @@ public sealed class PhotoReviewTests
                 var crop = await Run("page", start with { Position = i, Crop = new Target(.3, .3, .3, .5) });
                 Assert.Single(crop.GetProperty("images").EnumerateArray());
                 var other = (await Run("page", start with { Position = 8 })).GetProperty("data");
+                async Task<string[]> CheckBoxes(Target left, Target right)
+                {
+                    var check = await Run("prepare", input with
+                    {
+                        Readings = [new("1", "1", "attempted", left, "8"), new("2", "2", "attempted", right, "10")]
+                    });
+                    return check.GetProperty("data").GetProperty("issues").Deserialize<string[]>()!;
+                }
+                var one = new Target(.337, .54, .275, .028);
+                var two = new Target(.471, .568, .163, .029);
+                Assert.Empty(await CheckBoxes(one, two));
+                Assert.Contains("OVERLAP:1:2", await CheckBoxes(one, two with { Y = .567 }));
+                var table = new Target(.584, .367, .297, .456);
+                var otherSide = new Target(.14, .31, .1, .06);
+                Assert.Empty(await CheckBoxes(table, otherSide));
+                Assert.Contains("INVALID_BOX:1", await CheckBoxes(table with { Y = .01, Height = .95 }, otherSide));
                 var top = new Target(.44, .19, .08, .13);
                 var bottom = new Target(.44, .65, .08, .13);
                 Reading[] readings = [

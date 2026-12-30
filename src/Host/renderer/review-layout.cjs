@@ -144,6 +144,15 @@ function alternatives(item, rows, H, ink) {
       }
     }
   }
+  // A check may touch its own answer if both gutters are occupied. Keep its
+  // entire footprint inside the box and prefer every safe external position.
+  if (check) {
+    const r = Math.min(5, t.w / 2, t.h / 2)
+    if (r >= 3) {
+      add(right(t) - r, midY(t), r, 1)
+      add(t.x + r, midY(t), r, 1.01)
+    }
+  }
   return options.sort(byScore)
 }
 

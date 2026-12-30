@@ -112,7 +112,11 @@ public sealed partial class HomeworkReview
             try
             {
                 ValidateAnswers([answer], null);
-                if (box.Width < .003 || box.Height is < .003 or > .45) Flag("INVALID_BOX");
+                // A cropped table may occupy much of a short landscape image. Bound its
+                // physical extent by the long side and keep full-height columns invalid.
+                var tallCrop = box.Height > .45 &&
+                    (box.Width > .45 || box.Height > .85 || box.Height * aspect > .45);
+                if (box.Width < .003 || box.Height < .003 || tallCrop) Flag("INVALID_BOX");
                 var targets = Resolve(answer, aspect).Boxes;
                 foreach (var t in targets.Length == 0 ? new[] { box } : targets)
                 {

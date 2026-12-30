@@ -19,7 +19,7 @@ public sealed partial class HomeworkReview
             if (a == null || string.IsNullOrWhiteSpace(a.Ref) || a.Ref.Length > 60 ||
                 !refs.Add(a.Ref) || a.Ref.Any(char.IsControl) || a.Ref != a.Ref.Trim() ||
                 a.Judgement is not ("correct" or "wrong" or "missing" or "incomplete" or "unclear") ||
-                a.X < 0 || a.Y < 0 || a.Width <= 0 || a.Height <= 0 || a.X + a.Width > 1 || a.Y + a.Height > 1)
+                a.X < 0 || a.Y < 0 || a.Width <= 0 || a.Height <= 0 || a.X + a.Width > 1.000000001 || a.Y + a.Height > 1.000000001)
                 throw new ReviewConflict("Invalid answer reference, judgement or position.");
             ValidateSpots(a);
             if (a.TargetKind is not (null or "word" or "phrase" or "symbol" or "step" or "insertion") ||

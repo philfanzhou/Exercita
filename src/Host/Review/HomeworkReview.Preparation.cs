@@ -86,8 +86,10 @@ public sealed partial class HomeworkReview
         return new Draft(page, rows.Select(Interpret).ToArray());
     }
 
-    private static bool Intersects(Target a, Target b) => a.X < b.X + b.Width && b.X < a.X + a.Width &&
-        a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+    // An edge shared by two decimal coordinates can differ by an IEEE 754 rounding error.
+    private static bool Intersects(Target a, Target b) =>
+        Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X) > 1e-9 &&
+        Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y) > 1e-9;
 
     private (IResult? Reply, Input Input) Prepare(string operation, string snapshot, Input input, Page page, int count)
     {

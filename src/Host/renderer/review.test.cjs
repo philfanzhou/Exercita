@@ -268,3 +268,14 @@ test('revision freezes complete batches, including a circle and text, and compar
   assert.equal(result.placements.find(p => p.ref === a.ref).detailIndex, 1)
   assert.notEqual(first.images[0], result.images[0])
 })
+
+test('a check between two adjacent handwritten responses stays in its own box', () => {
+  const row = { x: .394, y: .061, width: .074, height: .015, ref: 'middle', judgement: 'correct' }
+  const { placements } = plan([
+    { ...row, ref: 'first', x: .296, width: .089 }, row,
+    { ...row, ref: 'last', x: .473, width: .074 }
+  ])
+  const check = placements.find(p => p.ref === 'middle')
+  assert.ok(check.x - check.size / 2 >= row.x - 1e-9)
+  assert.ok(check.x + check.size / 2 <= row.x + row.width + 1e-9)
+})
