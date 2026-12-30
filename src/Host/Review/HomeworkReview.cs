@@ -20,7 +20,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
         string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
         Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null,
-        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0, Ticket? Work = null, bool DeferGrade = false, bool PendingOnly = false)
+        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0, Ticket? Work = null, bool DeferGrade = false, bool PendingOnly = false,
+        string[]? DetailRefs = null, bool AllCrosses = false, PageAudit[]? Audits = null)
     {
         [System.Text.Json.Serialization.JsonIgnore]
         public Inventory? Coverage { get; internal init; }
@@ -44,10 +45,11 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         bool Keep = false, bool Complete = true, string[]? Changed = null, bool Patched = false, string? CoverageStatus = null);
     private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
         string[] Flags, int? DetailIndex, Target[]? ResolvedTargets);
-    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions, bool Deferred = false);
+    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions,
+        bool Deferred = false, PageAudit[]? Audits = null);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
-        int Width, int Height, Signal[]? Signals = null);
-    private const string Skill = "ruoyu-review/2.1.0";
+        int Width, int Height, Signal[]? Signals = null, Target[]? RedInk = null);
+    private const string Skill = "ruoyu-review/2.2.0";
 
     private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
     {
@@ -62,6 +64,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     public async Task<IResult> ExecuteAsync(Scope scope, string operation, CancellationToken ct)
     {
         var input = scope.Body;
+        if (operation != "validate" && input.Audits != null ||
+            operation != "preview" && (input.DetailRefs != null || input.AllCrosses))
+            throw new ReviewConflict("Use detail selection only at preview and audits only at validation.");
         if (input.Offset < 0 || input.Subject.HasValue && !scope.Subjects.Contains(input.Subject.Value))
             throw new ReviewConflict("Invalid search scope.");
         if (operation == "tasks" && input.Kind is "homework" or "repractice")
@@ -185,7 +190,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 throw new ReviewConflict("List changedPages explicitly, even when empty.") : Enumerable.Range(1, paths.Count).ToArray();
             if (mode != "revision" && input.ChangedPages != null)
                 throw new ReviewConflict("Only revision accepts changedPages.");
-            var previews = Collect(input.PreviewTokens, positions, saved, bindings, mode);
+            var previews = Collect(input.PreviewTokens, positions, saved, bindings, input.Audits);
             if (!input.ReplaceExisting && (homework.Status == 3 || pages.Any(p => p.editToken != null) ||
                 !string.IsNullOrWhiteSpace(detail.ReviewComments)))
                 throw new ReviewConflict("This replaces prior work. Set replaceExisting only for an intended revision.");
@@ -205,7 +210,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable");
             if (input.GradeValue.HasValue && unresolved)
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
-            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions, input.DeferGrade);
+            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions, input.DeferGrade, input.Audits);
             if (!needsGrade && positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
                 throw new ReviewConflict("Nothing changed.");
             // A teacher can inspect a page-by-page diagnostic without fabricating a score.
@@ -218,7 +223,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         }
         if (operation != "submit") return Results.NotFound();
         var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);
-        var ready = Collect(valid.Tokens, valid.Positions, saved, bindings, valid.Mode);
+        var ready = Collect(valid.Tokens, valid.Positions, saved, bindings, valid.Audits);
         var task = await CheckSubmissionAsync(scope, version, ready, ct);
         var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, requestId, ct);
         if (task != null) await FinishAsync(scope, task, valid, ct);
@@ -244,7 +249,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 return Reply(new { position, input.Crop, size.Width, size.Height,
                     coordinates = "map local fractions through crop to upright page" }, size.Images);
             return Reply(new { position, pageToken = drafts.Put(snapshot, new Page(position, hash, size.Width, size.Height, size.Signals ?? [])), size.Signals,
-                size.Width, size.Height, coordinates = "upright-image-fractions-top-left",
+                size.Width, size.Height, size.RedInk, coordinates = "upright-image-fractions-top-left",
                 previousDocument = documents[position - 1] }, Convert.ToBase64String(image));
         }
         if (hash != page.Hash) throw new ReviewConflict("Original changed. Read page again.");

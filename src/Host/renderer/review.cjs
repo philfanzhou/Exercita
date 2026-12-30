@@ -150,8 +150,8 @@ function annotate(canvas, answers, placements = [], preferred = [], frozen = [])
   return { version: 1, marks }
 }
 
-function detail(canvas, p, original) {
-  const width = Math.min(840, Math.ceil(canvas.width * .56))
+function detail(canvas, p, original, selected) {
+  const width = Math.min(selected ? 1200 : 840, Math.ceil(canvas.width * .56))
   const height = Math.min(Math.ceil(width * .45), canvas.height)
   const crop = createCanvas(width, height * 2)
   const w = canvas.width * .56
@@ -180,7 +180,8 @@ async function render(input) {
       part.getContext('2d').drawImage(image, x * image.width, y * image.height, w, h, 0, 0, part.width, part.height)
       return { width: image.width, height: image.height, images: [part.toBuffer('image/jpeg', 95).toString('base64')] }
     }
-    if (input.measure) return { width: image.width, height: image.height, signals: require('./coverage.cjs').scan(image) }
+    if (input.measure) return { width: image.width, height: image.height,
+      signals: require('./coverage.cjs').scan(image), redInk: require('./red-ink.cjs').detect(image) }
     canvas = createCanvas(image.width, image.height)
     canvas.getContext('2d').drawImage(image, 0, 0)
   }
@@ -188,7 +189,9 @@ async function render(input) {
   const placements = []
   if (input.preserved?.length) replay(canvas, input.preserved)
   const document = annotate(canvas, answers, placements, input.preferred, input.frozen)
-  if (input.before) {
+  // Explicit audit details always compare the untouched source with the current preview.
+  // The default revision view still compares the previous overlay with the new one.
+  if (input.before && !input.detailRefs) {
     const prior = createCanvas(canvas.width, canvas.height)
     prior.getContext('2d').drawImage(image, 0, 0)
     replay(prior, input.before)
@@ -199,10 +202,13 @@ async function render(input) {
     const risk = p => Number(p.flags.includes('insertion')) * 16 + Number(p.flags.includes('multiple')) * 24 +
       Number(p.flags.includes('expanded')) * 20 + Number(p.flags.includes('circle')) * 2 + Number(p.flags.includes('labelWithRef')) * 4 +
       Number(p.flags.includes('labelOverInk')) * 3 + Number(p.flags.includes('sharedEdge'))
-    for (const p of placements.filter(p => input.before ? !input.frozen.some(f => f.evidence.ref === p.ref) : p.flags.length).sort((a, b) =>
-      risk(b) - risk(a)).slice(0, 3)) {
+    const details = input.detailRefs
+      ? input.detailRefs.map(ref => placements.find(p => p.ref === ref))
+      : placements.filter(p => input.before ? !input.frozen.some(f => f.evidence.ref === p.ref) : p.flags.length)
+        .sort((a, b) => risk(b) - risk(a)).slice(0, 3)
+    for (const p of details) {
       p.detailIndex = images.length
-      images.push(detail(canvas, p, image))
+      images.push(detail(canvas, p, image, !!input.detailRefs))
     }
   }
   return { document, images, placements, aspect: canvas.height / canvas.width, example: input.example ? example : undefined }

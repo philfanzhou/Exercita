@@ -89,6 +89,48 @@ function plan(answers, canvas = sheet()) {
   return { placements, marks }
 }
 
+test('red strokes near dark ink return normalized risk hints, never new coverage rows', async () => {
+  const page = sheet(960, 960)
+  const ctx = page.getContext('2d')
+  ctx.fillStyle = 'black'
+  ctx.fillRect(400, 240, 4, 18)
+  ctx.fillStyle = '#cc2622'
+  ctx.fillRect(404, 248, 18, 3)
+  ctx.fillRect(710, 100, 32, 5) // isolated, not near writing
+  ctx.fillRect(405, 241, 1, 1) // subthreshold noise
+  const result = await render({ image: page.toBuffer('image/png').toString('base64'), measure: true })
+  assert.deepEqual(result.signals, [])
+  assert.equal(result.redInk.length, 1)
+  const [box] = result.redInk
+  assert.ok(box.x <= 400 / 960 && box.x + box.width >= 422 / 960)
+  assert.ok(box.y <= 248 / 960 && box.y + box.height >= 251 / 960)
+  const { detect } = require('./red-ink.cjs')
+  assert.deepEqual(detect(sheet()), [])
+  for (let i = 0; i < 100; i++) {
+    const x = (i % 10) * 90, y = Math.floor(i / 10) * 90
+    ctx.fillStyle = 'black'
+    ctx.fillRect(x, y, 4, 6)
+    ctx.fillStyle = 'red'
+    ctx.fillRect(x + 4, y, 5, 6)
+  }
+  const many = detect(page)
+  assert.equal(many.length, 64)
+  assert.ok(many.every(b => b.x >= 0 && b.y >= 0 && b.x + b.width <= 1 && b.y + b.height <= 1))
+})
+
+test('requested audit details pair the unmarked original with the current overlay even on revisions', async () => {
+  const { images, example } = await render({ example: true })
+  const image = images[0]
+  const args = { image, answers: example, detailRefs: example.map(e => e.ref).reverse() }
+  const preview = await render(args)
+  const prior = await render({ ...args, before: preview.document.marks, frozen: [] })
+  assert.equal(prior.images.length, 3)
+  assert.deepEqual(prior.images, preview.images)
+  assert.equal(prior.placements.find(p => p.ref === example[1].ref).detailIndex, 1)
+  assert.equal(prior.placements.find(p => p.ref === example[0].ref).detailIndex, 2)
+  assert.equal((await render({ ...args, detailRefs: [] })).images.length, 1)
+})
+
 const miss = { ref: '2(4)', x: .24, y: .14, width: .08, height: .018, judgement: 'missing', hint: 'Check mass' }
 const bc = { ...miss, ref: '2(5)', x: .37, y: .167, judgement: 'wrong', hint: 'AD' }
 

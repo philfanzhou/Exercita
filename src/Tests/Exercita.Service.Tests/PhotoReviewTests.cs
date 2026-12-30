@@ -20,6 +20,17 @@ namespace Exercita.Service.Tests;
 public sealed class PhotoReviewTests
 {
     [Fact]
+    public void AuditWireSchemaRequiresExplicitVisualPolicy()
+    {
+        var input = new Input(Audits: [new(1, new string('a', 64), "v1", "skipped", false, [], [])]);
+        var encoded = JsonSerializer.Serialize(input, JsonSerializerOptions.Web);
+        var decoded = JsonSerializer.Deserialize<Input>(encoded, JsonSerializerOptions.Web);
+        Assert.False(Assert.Single(decoded!.Audits!).VisualRequired);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<Input>(
+            encoded.Replace("\"visualRequired\":false,", ""), JsonSerializerOptions.Web));
+    }
+
+    [Fact]
     public void EnforceAnswerAndGradingPolicy()
     {
         var a = new Answer("2a", "correct", .25, .5, .1, .1);
@@ -172,12 +183,13 @@ public sealed class PhotoReviewTests
         photos.Image = context.GetProperty("images")[0].GetBytesFromBase64();
         var start = new Input(id, Snapshot: data.GetProperty("snapshot").GetString());
         var tokens = new List<Guid>();
-        async Task<JsonElement> Preview(Input value)
+        var audits = new List<PageAudit>();
+        async Task<JsonElement> Preview(Input value, string[]? details = null, bool allCrosses = false)
         {
             var check = (await Run("prepare", value)).GetProperty("data");
             Assert.True(check.GetProperty("ready").GetBoolean(), check.GetRawText());
             return await Run("preview", new Input(value.Id, Kind: value.Kind, Snapshot: value.Snapshot, PageToken: value.PageToken,
-                DraftToken: check.GetProperty("draftToken").GetGuid()));
+                DraftToken: check.GetProperty("draftToken").GetGuid(), DetailRefs: details, AllCrosses: allCrosses));
         }
         Input Sample(Input value, JsonElement photo) => value with
         {
@@ -190,6 +202,7 @@ public sealed class PhotoReviewTests
         for (var i = 1; i <= paths.Count; i++)
         {
             var page = (await Run("page", start with { Position = i })).GetProperty("data");
+            Assert.Equal(JsonValueKind.Array, page.GetProperty("redInk").ValueKind);
             var input = Sample(start, page);
             if (i == 1)
             {
@@ -306,7 +319,16 @@ public sealed class PhotoReviewTests
                 var change = input.Answers![1] with { Hint = "Subtract", Target = new Target(.47, .68, .01, .04) };
                 var patch = input with { Answers = [input.Answers![0], change] };
                 await Assert.ThrowsAsync<ReviewConflict>(() => Run("prepare", patch with { Answers = [change with { Ref = "unknown" }] }));
-                preview = (await Preview(patch)).GetProperty("data");
+                await Assert.ThrowsAsync<ReviewConflict>(() => Preview(patch, ["unknown"]));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Preview(patch, ["2", "2"]));
+                await Assert.ThrowsAsync<ReviewConflict>(() => Preview(patch, [], true));
+                var result = await Preview(patch, allCrosses: true);
+                var hash = preview.GetProperty("previewHash").GetString();
+                preview = result.GetProperty("data");
+                Assert.NotEqual(hash, preview.GetProperty("previewHash").GetString());
+                Assert.Equal(2, result.GetProperty("images").GetArrayLength());
+                Assert.Equal(1, preview.GetProperty("placements").EnumerateArray()
+                    .Single(p => p.GetProperty("ref").GetString() == "2").GetProperty("detailIndex").GetInt32());
                 Assert.Equal(1, preview.GetProperty("checks").GetInt32());
                 Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
                 Assert.NotEqual(first, preview.GetProperty("previewToken").GetGuid());
@@ -328,12 +350,33 @@ public sealed class PhotoReviewTests
                 Assert.Equal(1, preview.GetProperty("crosses").GetInt32());
             }
             tokens.Add(preview.GetProperty("previewToken").GetGuid());
+            var previewHash = preview.GetProperty("previewHash").GetString()!;
+            Assert.Matches("^[0-9a-f]{64}$", previewHash);
+            audits.Add(new PageAudit(i, previewHash, "test-v1", "passed", true, ["1", "2"],
+                [new("1", "confirmed", "independent"), new("2", "corrected", "arbiter", ["symbol"], "correct", "Sign")],
+                "visual", 1));
         }
         var ready = start with { PreviewTokens = tokens.ToArray(), Comment = "Check subtraction." };
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens[..8].ToArray() }));
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens.AsEnumerable().Reverse().ToArray() }));
         await Assert.ThrowsAsync<HomeworkValidationException>(() => Run("validate", ready with { GradeValue = 0 }));
-        var valid = (await Run("validate", ready)).GetProperty("data");
+        var audited = ready with { Audits = audits.ToArray() };
+        async Task InvalidAudit(PageAudit first) => await Assert.ThrowsAsync<ReviewConflict>(() =>
+            Run("validate", audited with { Audits = [first, .. audits.Skip(1)] }));
+        var audit = audits[0];
+        await InvalidAudit(audits[1]);
+        await InvalidAudit(audit with { PreviewHash = audits[1].PreviewHash });
+        await InvalidAudit(audit with { Visual = "skipped", VisualModel = null });
+        await InvalidAudit(audit with { Items = [audit.Items[0]] });
+        await InvalidAudit(audit with { Items = [audit.Items[0], audit.Items[0]] });
+        await InvalidAudit(audit with { RequiredRefs = ["2", "absent"] });
+        await InvalidAudit(audit with { Items = [audit.Items[0] with { Decision = "unclear" }, audit.Items[1]] });
+        await InvalidAudit(audit with { Items = [audit.Items[0] with { Model = "bad\nname" }, audit.Items[1]] });
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", audited with { Audits = [] }));
+        var valid = (await Run("validate", audited)).GetProperty("data");
+        // A plain or differently audited validation cannot alter the already issued receipt.
+        await Run("validate", ready);
+        await Run("validate", audited with { Audits = audits.Select(a => a with { PolicyVersion = "alternate" }).ToArray() });
         Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM review_task WHERE state='pending' AND payload->>'category'='initial'"));
         await using (var rollback = database.Context())
         {
@@ -354,6 +397,7 @@ public sealed class PhotoReviewTests
         var receipt = (await Run("submit", publish)).GetProperty("data");
         Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM review_task WHERE state='completed'"));
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->0 ? 'evidenceId'"));
+        Assert.Equal(9L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json#>>'{reviewMeta,audit,policyVersion}'='test-v1' AND document_json#>>'{reviewEvidence,1,audit,decision}'='corrected'"));
         Assert.True(receipt.GetProperty("verified").GetBoolean());
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1->>'correction' = '4'"));
@@ -383,6 +427,9 @@ public sealed class PhotoReviewTests
         var apply = revision with { ValidationToken = plan.GetProperty("validationToken").GetGuid() };
         await Assert.ThrowsAsync<InvalidOperationException>(() => Run("submit", apply, fail: true));
         var committed = (await Run("submit", apply)).GetProperty("data");
+        Assert.Equal(8L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json->'reviewMeta' ? 'audit'"));
+        Assert.Equal(9L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->0 ? 'audit'"));
+        Assert.Equal(8L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1 ? 'audit'"));
         for (int i = 0; i < 9; i++)
         {
             var after = committed.GetProperty("pages")[i];
@@ -473,7 +520,9 @@ public sealed class PhotoReviewTests
                 { PreviewTokens = [wrongQuestion.GetProperty("previewToken").GetGuid()] }));
             var review = (await Preview(prepared)).GetProperty("data");
             var accepted = (await Run("validate", request with
-                { PreviewTokens = [review.GetProperty("previewToken").GetGuid()] })).GetProperty("data");
+                { PreviewTokens = [review.GetProperty("previewToken").GetGuid()],
+                  Audits = adopt ? [audit with { PreviewHash = review.GetProperty("previewHash").GetString()! }] : null
+                })).GetProperty("data");
             var save = request with { ValidationToken = accepted.GetProperty("validationToken").GetGuid() };
             if (adopt)
             {
@@ -491,7 +540,9 @@ public sealed class PhotoReviewTests
             Assert.Equal(persisted.State, reloaded.GetProperty("state").GetString());
             Assert.Equal("correct", persisted.Items[0].Result!.Outcome);
             Assert.Equal("wrong", persisted.Items[1].Result!.Outcome);
-            Assert.Single(verify.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == pid));
+            var annotation = Assert.Single(verify.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == pid));
+            using var savedDoc = JsonDocument.Parse(annotation.DocumentJson);
+            Assert.Equal(adopt, savedDoc.RootElement.GetProperty("reviewMeta").TryGetProperty("audit", out _));
         }
     }
 }
