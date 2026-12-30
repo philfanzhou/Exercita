@@ -71,10 +71,11 @@ public static class ReviewRoutes
                 var scope = await http.Request.ReadFromJsonAsync<HomeworkReview.Scope>(Options, ct);
                 if (scope?.Body == null || scope.Student == Guid.Empty || scope.Actor == Guid.Empty ||
                     scope.Grant == Guid.Empty || scope.Subjects is not { Length: > 0 and <= 9 } ||
-                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation == "submit"))
+                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation == "submit" || ReviewWork.ReviewQueueStore.Mutating(operation)))
                     return Results.StatusCode(403);
                 return await service.ExecuteAsync(scope, operation, ct);
             }
+            catch (ReviewWork.WorkConflict e) { return Results.Conflict(new { error = e.Message }); }
             catch (ReviewConflict e) { return Results.Conflict(new { error = e.Message }); }
             catch (HomeworkValidationException e) { return Results.BadRequest(new { error = e.Message }); }
             catch (JsonException) { return Results.BadRequest(new { error = "Invalid review fields." }); }

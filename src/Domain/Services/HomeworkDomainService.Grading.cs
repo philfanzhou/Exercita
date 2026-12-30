@@ -25,7 +25,7 @@ public partial class HomeworkDomainService
 
     public async Task<bool> ReviewHomeworkAsync(Guid homeworkId, string reviewerId,
         string? reviewComments, decimal? gradeValue, int? expectedVersion = null,
-        CancellationToken cancellationToken = default, Guid? reviewLogId = null, string? audit = null)
+        CancellationToken cancellationToken = default, Guid? reviewLogId = null, string? audit = null, bool deferGrade = false)
     {
         var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
@@ -39,7 +39,9 @@ public partial class HomeworkDomainService
         if (expectedVersion.HasValue && expectedVersion != homework.AssignmentVersion)
             throw new HomeworkValidationException("HOMEWORK_CONFLICT", "Assignment changed. Reload before reviewing.");
         NormalizeGrading(homework);
-        ValidateGradeValue(homework, gradeValue);
+        if (!deferGrade) ValidateGradeValue(homework, gradeValue);
+        else if (gradeValue.HasValue || reviewLogId == null || homework.GradingType == GradingTypeConstants.CommentOnly)
+            throw new HomeworkValidationException("HOMEWORK_INVALID_GRADE_VALUE", "Invalid deferred grade.");
 
         var detail = await _details.GetByHomeworkIdAsync(homeworkId, cancellationToken);
         if (detail == null)
@@ -47,6 +49,8 @@ public partial class HomeworkDomainService
 
         var isUpdate = homework.Status == (int)HomeworkStatus.Reviewed;
         var previousGradeValue = detail.GradeValue ?? detail.Score;
+        if (deferGrade && previousGradeValue.HasValue)
+            throw new HomeworkValidationException("HOMEWORK_CONFLICT", "Cannot erase an existing grade.");
         var previousComments = detail.ReviewComments;
         var reviewedAt = DateTimeOffset.UtcNow;
         homework.Status = (int)HomeworkStatus.Reviewed;

@@ -1,4 +1,5 @@
 using System.Data;
+using ReviewWork;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Exercita.Database;
@@ -19,7 +20,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         decimal? GradeValue = null, bool ReplaceExisting = false, Guid ValidationToken = default,
         string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
         Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null,
-        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0)
+        Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0, Ticket? Work = null, bool DeferGrade = false, bool PendingOnly = false)
     {
         [System.Text.Json.Serialization.JsonIgnore]
         public Inventory? Coverage { get; internal init; }
@@ -43,10 +44,10 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         bool Keep = false, bool Complete = true, string[]? Changed = null, bool Patched = false, string? CoverageStatus = null);
     private sealed record Placement(string Ref, Guid BatchId, double X, double Y, double Size,
         string[] Flags, int? DetailIndex, Target[]? ResolvedTargets);
-    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions);
+    private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions, bool Deferred = false);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
         int Width, int Height, Signal[]? Signals = null);
-    private const string Skill = "ruoyu-review/2.0.0";
+    private const string Skill = "ruoyu-review/2.1.0";
 
     private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
     {
@@ -63,7 +64,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         var input = scope.Body;
         if (input.Offset < 0 || input.Subject.HasValue && !scope.Subjects.Contains(input.Subject.Value))
             throw new ReviewConflict("Invalid search scope.");
-        if (operation != "list" && input.Id == Guid.Empty) throw new ReviewConflict("Select a material first.");
+        if (operation == "tasks" && input.Kind is "homework" or "repractice")
+            return Reply(await Queue(scope).List(input.Offset, ct));
+        if (operation is not ("list" or "tasks") && input.Id == Guid.Empty) throw new ReviewConflict("Select a material first.");
         if (input.Kind != "homework") return await MaterialAsync(scope, operation, ct);
         var submissions = from h in db.Homeworks.AsNoTracking()
                           join d in db.HomeworkDetails.AsNoTracking() on h.Id equals d.HomeworkId
@@ -73,6 +76,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                           select new { h, d };
         if (operation == "list")
         {
+            if (input.PendingOnly)
+                submissions = submissions.Where(s => s.h.Status == 2 &&
+                    !db.HomeworkAnnotations.Any(a => a.HomeworkId == s.h.Id));
             if (input.SubmittedOn is {} day)
             {
                 if (day == DateOnly.MinValue || day == DateOnly.MaxValue) throw new ReviewConflict("Invalid date.");
@@ -132,6 +138,14 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             homework.UpdatedAt, homework.Status, homework.GradingType, homework.MaxScore, detail.SubmittedAt,
             detail.ReviewedAt, detail.ReviewComments, detail.GradeValue, detail.Score, detail.ReviewedBy, detail.SubmissionComments, paths, pages, Skill
         })));
+        var version = Fingerprint(new { homework.AssignmentVersion, homework.Status, homework.UpdatedAt,
+            detail.SubmittedAt, detail.ReviewedAt, paths, pages });
+        if (IsWork(operation))
+        {
+            CheckTarget(input.Work, paths.Select(p => previous.GetValueOrDefault(p)?.EditToken).ToArray());
+            return Reply(await Queue(scope).Execute(operation, homework.Subject, version, ct,
+                canStart: homework.Status == 2 && previous.Count == 0));
+        }
         if (operation == "context")
         {
             var sample = await RenderAsync(new { action = "homework-review", example = true }, ct);
@@ -179,8 +193,11 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             if (string.IsNullOrEmpty(comment) || comment.Length > 80 || comment.Any(char.IsControl) ||
                 comment.Count(c => "。！？!?".Contains(c)) > 2)
                 throw new ReviewConflict("Use a short overall comment of one or two sentences.");
-            var needsGrade = homework.GradingType != "CommentOnly" && !input.GradeValue.HasValue;
-            if (!needsGrade)
+            var missingGrade = homework.GradingType != "CommentOnly" && !input.GradeValue.HasValue;
+            if (input.DeferGrade && (!missingGrade || detail.GradeValue.HasValue || detail.Score.HasValue))
+                throw new ReviewConflict("Only ungraded numeric work supports deferred scoring.");
+            var needsGrade = missingGrade && !input.DeferGrade;
+            if (!missingGrade)
                 HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, input.GradeValue);
             if (previews.Any(p => !p.Keep && p.CoverageStatus == null))
                 throw new ReviewConflict("Prepare coverage for each changed page.");
@@ -188,13 +205,13 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 p.Unclear.Length > 0 || p.NoAnswersReason == "unreadable");
             if (input.GradeValue.HasValue && unresolved)
                 throw new ReviewConflict("Resolve unreadable work before grading numerically.");
-            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions);
+            var validation = new Validation(input.PreviewTokens!, comment, input.GradeValue, mode, positions, input.DeferGrade);
             if (!needsGrade && positions.Length == 0 && comment == detail.ReviewComments && input.GradeValue == (detail.GradeValue ?? detail.Score))
                 throw new ReviewConflict("Nothing changed.");
             // A teacher can inspect a page-by-page diagnostic without fabricating a score.
             // Only a fully validated grade may mint a publishable token.
             string[] blockers = !needsGrade ? [] : unresolved ? ["gradeRequired", "unresolvedEvidence"] : ["gradeRequired"];
-            return Reply(new { ready = !needsGrade, blockers,
+            return Reply(new { ready = !needsGrade, blockers, gradeDeferred = input.DeferGrade,
                 validationToken = needsGrade ? (Guid?)null : drafts.Put(snapshot, validation), comment, input.GradeValue,
                 pages = previews.Select(p => new { p.Position, action = ActionOf(p), p.Complete, p.CoverageStatus, p.Changed, p.Checks, p.Crosses, p.Unclear, p.NoAnswersReason,
                     warnings = p.Placements.Where(m => m.Flags.Length > 0).Select(m => new { m.Ref, m.Flags }) }) });
@@ -202,7 +219,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         if (operation != "submit") return Results.NotFound();
         var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);
         var ready = Collect(valid.Tokens, valid.Positions, saved, bindings, valid.Mode);
+        var task = await CheckSubmissionAsync(scope, version, ready, ct);
         var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, requestId, ct);
+        if (task != null) await FinishAsync(scope, task, valid, ct);
         await tx!.CommitAsync(ct);
         return receipt;
     }

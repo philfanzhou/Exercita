@@ -36,3 +36,9 @@ Exercise the photo review suite with HOMEWORK_REFERENCE_TEST_CONNECTION and PRAC
 Coordinates use upright image fractions. Touching edges do not overlap. A tall response such as a table on a landscape crop may exceed 45% of the image height if both dimensions fit within 45% of the long side and its height stays within 85% of the image. A real overlap with an error target still requires review. For adjacent correct responses the renderer first tries both gutters, then a small check fully contained within its own answer. It never uses this fallback for a cross.
 
 For scored homework, validation without a grade returns the checked page summaries with ready false, a null validationToken and a gradeRequired blocker. Unresolved positions also report unresolvedEvidence. Never infer a grade from check counts. Numeric submissions still require an allowed value and resolved evidence. A diagnostic cannot be submitted.
+
+## Automatic review and feedback
+
+The private review route accepts pendingOnly on list. Initial work is claimed on demand, avoiding a scan-and-insert of all historical uploads. The owning service persists review_task and data_feedback. Claims bind actor, grant, learner, material and source version. Lease duration is 15 minutes. Renew while working. Submit with the work object to complete and verify the task in the transaction that stores the review. Disputes and improvements have distinct effects. Status and withdrawal are scoped to the source. Only the reporting account may withdraw its open feedback.
+
+Explicit deferGrade on validation allows visible feedback without an invented numeric score. Never clear an existing grade this way. Automatic adoption requires a claimed practice task and explicit adopt permission. Count eligible results once per submitted paper. Suppress disputed items and check selected items again before printing. Manual review and other sources retain their ordinary rules.
