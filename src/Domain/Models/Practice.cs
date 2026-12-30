@@ -98,6 +98,12 @@ public static class Practice
         public DateTimeOffset? SubmittedAt { get; set; }
         public DateTimeOffset? ConfirmedAt { get; set; }
         public string? Confirmer { get; set; }
+        public Guid[] AutoAccepted { get; set; } = [];
+        [System.Text.Json.Serialization.JsonIgnore]
+        public HashSet<Guid> Disputed { get; } = [];
+        public bool EffectiveFor(Guid id) => !Disputed.Contains(id) &&
+            (State == Completed || State == Review && AutoAccepted.Contains(id)) &&
+            Items.Any(i => i.Id == id && i.Result?.Outcome is "correct" or "wrong" or "blank");
         public string Comment { get; set; } = "";
         public string Digest { get; init; } = "";
         public string[] Locators { get; init; } = [];
@@ -140,7 +146,7 @@ public static class Practice
     {
         var sources = originals.DistinctBy(s => s.Id).ToList();
         var matching = papers.Where(p => p.Items.Any(i => i.Id == key)).ToList();
-        var history = matching.Where(p => p.State == Completed).OrderByDescending(p => p.SubmittedAt)
+        var history = matching.Where(p => p.EffectiveFor(key)).OrderByDescending(p => p.SubmittedAt)
             .ThenByDescending(p => p.Id).ToList();
         var results = history.Select(p => p.Items.Single(i => i.Id == key).Result!.Outcome).ToArray();
         var last = history.FirstOrDefault()?.SubmittedAt;
@@ -148,7 +154,7 @@ public static class Practice
         var fresh = sources.Where(s => last == null || s.CollectedAt > last).ToArray();
         var effective = outcome == null || outcome == "correct" && fresh.Length > 0 ? "new" : outcome;
         return new(sources.Count, results.Count(x => x is "correct" or "wrong"), results.Count(x => x == "wrong"),
-            results.Count(x => x == "blank"), last, outcome, effective, matching.Any(p => p.Open),
+            results.Count(x => x == "blank"), last, outcome, effective, matching.Any(p => p.Disputed.Contains(key) || p.Open && !p.EffectiveFor(key)),
             effective == "new" && fresh.Length > 0 ? fresh.Min(s => s.CollectedAt) : last ?? DateTimeOffset.MinValue);
     }
     public static void Require(bool ok, string error)

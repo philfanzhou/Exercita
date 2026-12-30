@@ -20,6 +20,7 @@ public sealed partial class HomeworkReview
              d.State == Practice.Review || d.State == Practice.Completed));
         if (operation == "list")
         {
+            if (input.PendingOnly) query = query.Where(d => d.State == Practice.Submitted || d.State == Practice.Failed);
             var docs = await query.AsNoTracking().Where(d => input.Subject == null || d.Subject == input.Subject)
                 .OrderBy(d => d.Id).Skip(input.Offset).Take(101).ToArrayAsync(ct);
             return Reply(new { candidates = docs.Take(100).Select(d =>
@@ -49,15 +50,30 @@ public sealed partial class HomeworkReview
         {
             doc.Version, pages = sources.Select(s => new { s.Key, s.Digest, s.EditToken })
         }));
+        if (IsWork(operation))
+        {
+            CheckTarget(input.Work, sources.Select(s => s.EditToken).ToArray());
+            return Reply(await Queue(scope).Execute(operation, paper.Subject, material.Revision, ct,
+                canStart: paper.State is Practice.Submitted or Practice.Failed));
+        }
         async Task<IResult> Save(Preview[] pages, Validation validation)
         {
+            var work = await CheckSubmissionAsync(scope, material.Revision, pages, ct);
             ApplyResults(paper, pages);
             if (validation.Comment.Length > 0) paper.Comment = validation.Comment;
             if (paper.State != Practice.Completed) doc.State = paper.State = Practice.Review;
+            if (work != null && input.Work?.Adopt == true && paper.State == Practice.Review)
+            {
+                paper.AutoAccepted = paper.Items.Where(i => i.Result?.Outcome is "correct" or "wrong" or "blank" &&
+                    pages.Where(p => p.Position >= i.Region.Start && p.Position <= i.Region.End)
+                        .All(p => p.CoverageStatus != "pending" && p.Complete)).Select(i => i.Id).ToArray();
+                if (paper.AutoAccepted.Length == paper.Items.Count) paper.Confirm("agent:" + scope.Actor);
+            }
             doc.Due = null;
             doc.Write(paper);
             var task = await tasks.SingleAsync(t => t.Id == paper.Id && t.Subject == doc.Subject, ct);
             task.UpdatedAt = DateTimeOffset.UtcNow;
+            if (paper.State == Practice.Completed) task.Status = 3;
             foreach (var page in pages.Where(p => !p.Keep))
             {
                 var path = sources[page.Position-1].Key;
@@ -79,6 +95,7 @@ public sealed partial class HomeworkReview
                 !JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(p.Document),
                     JsonSerializer.Deserialize<JsonElement>(a.DocumentJson))))
                 throw new ReviewConflict("Practice annotation readback failed.");
+            if (work != null) await FinishAsync(scope, work, validation, ct);
             await tx!.CommitAsync(ct);
             return Reply(new { verified = true, doc.Id, doc.Version, paper.State, paper.ConfirmedAt });
         }

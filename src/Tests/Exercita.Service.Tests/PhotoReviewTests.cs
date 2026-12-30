@@ -334,11 +334,18 @@ public sealed class PhotoReviewTests
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens.AsEnumerable().Reverse().ToArray() }));
         await Assert.ThrowsAsync<HomeworkValidationException>(() => Run("validate", ready with { GradeValue = 0 }));
         var valid = (await Run("validate", ready)).GetProperty("data");
-        var publish = start with { ValidationToken = valid.GetProperty("validationToken").GetGuid() };
+        var claim = (await Run("claim", new Input(id))).GetProperty("data");
+        var lease = new ReviewWork.Ticket(TaskId: claim.GetProperty("taskId").GetGuid(),
+            Lease: claim.GetProperty("lease").GetGuid());
+        var publish = start with { ValidationToken = valid.GetProperty("validationToken").GetGuid(), Work = lease };
+        await Assert.ThrowsAsync<ReviewWork.WorkConflict>(() => Run("submit", publish with { Work = lease with { Lease = Guid.NewGuid() } }));
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Run("submit", publish, fail: true));
         Assert.Equal("Simulated failure.", failure.Message);
+        Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM review_task WHERE state='processing'"));
         Assert.Equal(0L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
         var receipt = (await Run("submit", publish)).GetProperty("data");
+        Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM review_task WHERE state='completed'"));
+        Assert.Equal(9L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->0 ? 'evidenceId'"));
         Assert.True(receipt.GetProperty("verified").GetBoolean());
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation"));
         Assert.Equal(9L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM homework_annotation WHERE document_json->'reviewEvidence'->1->>'correction' = '4'"));
@@ -423,6 +430,11 @@ public sealed class PhotoReviewTests
             diagnostic.GetProperty("blockers").Deserialize<string[]>());
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("submit", missingGrade));
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", missingGrade with { GradeValue = 85 }));
+        var deferred = (await Run("validate", missingGrade with { DeferGrade = true })).GetProperty("data");
+        var unscored = (await Run("submit", missingGrade with {
+            ValidationToken = deferred.GetProperty("validationToken").GetGuid() })).GetProperty("data");
+        Assert.True(unscored.GetProperty("gradeDeferred").GetBoolean());
+        Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM homework_detail WHERE grade_value IS NULL AND score IS NULL"));
 
         var pid = Guid.NewGuid();
         var paper = new Practice.Paper { Id = pid, StudentId = student.ToString(), Subject = 5,

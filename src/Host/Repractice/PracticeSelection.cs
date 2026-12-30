@@ -9,6 +9,7 @@ namespace Exercita.Host.Repractice;
 
 public sealed partial class PracticeApi
 {
+    private sealed record Dispute(Guid Task, string Target);
     private sealed record Preview(string Fingerprint, Guid[] Questions, Region[] Ranges, int Count, string Digest, string Creator);
     private sealed record Rendered(byte[] Pdf, Region[] Ranges, int Count);
     private PracticeDocument? pendingLayout;
@@ -83,6 +84,21 @@ public sealed partial class PracticeApi
         var doc = lists.GetValueOrDefault(input.Subject);
         var draft = drafts.GetValueOrDefault(input.Subject) ?? new Draft();
         var papers = (await Papers.AsNoTracking().ToListAsync(token)).Select(d => d.Read<Paper>()).ToList();
+        var disputes = await db.Database.SqlQuery<Dispute>($"""
+            SELECT source_id AS "Task",payload::text AS "Target" FROM review_task
+            WHERE student_id={scope.StudentId} AND owner='exercita' AND kind='repractice'
+              AND state IN ('pending','processing','retrying','waiting_evidence')
+              AND payload->>'category' IN ('misjudged','answer','other','missing','merged','wrongCrop')
+            """).ToListAsync(token);
+        foreach (var dispute in disputes)
+        {
+            var affected = papers.FirstOrDefault(p => p.Id == dispute.Task);
+            if (affected == null) continue;
+            var issue = JsonSerializer.Deserialize<ReviewWork.Ticket>(dispute.Target, JsonSerializerOptions.Web)!;
+            foreach (var item in affected.Items.Where(i => issue.Question.HasValue ? i.Id == issue.Question :
+                issue.Page == 0 || issue.Page >= i.Region.Start && issue.Page <= i.Region.End))
+                affected.Disputed.Add(item.Id);
+        }
         var stats = originals.ToDictionary(g => g.Key, g => Progress(g.Value, papers, g.Key));
         var selected = drafts.Values.SelectMany(d => d.Items).Select(i => i.Id).ToHashSet();
         if (op == "book")
@@ -125,6 +141,8 @@ public sealed partial class PracticeApi
         if (doc == null) return Results.NotFound();
         CheckVersion(doc, input.Version);
         var chosen = draft.Items.Where(x => x.Selected).ToArray();
+        if (op is "preview" or "publish" && chosen.Any(c => papers.Any(p => p.Disputed.Contains(c.Id))))
+            throw new Exercita.Domain.Models.PracticeConflict("所选题目存在待核反馈，请刷新组卷列表");
         Require(chosen.Length is > 0 and <= PaperLimit && draft.Title.Length is > 0 and <= 100, "请填写试卷名称并选择 1 至 20 道题");
         var ordered = chosen.Select(x => x.Id).ToArray();
         var edits = providers.LayoutEnabled

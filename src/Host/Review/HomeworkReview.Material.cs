@@ -25,7 +25,7 @@ public sealed partial class HomeworkReview
             var result = await client.PostAsJsonAsync("/api/repractice/review/" + route, new
             {
                 scope.Student, scope.Actor, subjects = input.Subject is int s ? [s] : scope.Subjects,
-                input.Kind, input.Id, input.Offset, position, revision, changes
+                input.Kind, input.Id, input.Offset, position, revision, changes, scope.Grant, input.Work, input.PendingOnly
             }, ct);
             if (!result.IsSuccessStatusCode)
             {
@@ -33,6 +33,12 @@ public sealed partial class HomeworkReview
                 throw new ReviewConflict($"Source {route} failed ({(int)result.StatusCode}). Check access and reload material.");
             }
             return result.Content;
+        }
+        if (operation == "tasks" || IsWork(operation))
+        {
+            using var response = await Call(operation, input.Position);
+            var payload = await response.ReadFromJsonAsync<JsonElement>(ct);
+            return operation == "tasks" ? Reply(payload) : Results.Json(payload);
         }
         if (operation == "list")
         {

@@ -77,7 +77,7 @@ public sealed partial class HomeworkReview
         }), JsonSerializerOptions.Web);
         document["reviewMeta"] = JsonSerializer.SerializeToNode(new
         {
-            schemaVersion = 1, skillVersion = "2.0.0", source = new { input.Kind, input.Id, position }, origin = "mcp", evidenceState = "complete",
+            schemaVersion = 1, skillVersion = Skill.Split('/')[1], source = new { input.Kind, input.Id, position }, origin = "mcp", evidenceState = "complete",
             sourceHash = hash, sourceWidth = source.Width, sourceHeight = source.Height, input.NoAnswersReason
         }, JsonSerializerOptions.Web);
         if (input.Coverage != null)
@@ -91,6 +91,29 @@ public sealed partial class HomeworkReview
                 a.Evidence?.Consequences.Select(child => child.Position.Reading.Ref) ?? []));
             if (refs.Distinct().Count() != refs.Count())
                 throw new ReviewConflict("Duplicate response in linked errors.");
+        }
+        var prior = old?["reviewMeta"]?["sourceHash"]?.ToString() == hash ? old?["reviewEvidence"]?.AsArray() : null;
+        var run = Guid.NewGuid();
+        document["reviewMeta"]!["reviewRunId"] = run;
+        foreach (var node in document["reviewEvidence"]!.AsArray().OfType<JsonObject>())
+        {
+            var reference = node["ref"]!.ToString();
+            var previousAnswer = prior?.OfType<JsonObject>().FirstOrDefault(x => x["ref"]?.ToString() == reference);
+            if (previousAnswer != null && !changed.Contains(reference))
+            {
+                foreach (var name in new[] { "evidenceId", "revision", "quality", "reviewRunId" })
+                    if (previousAnswer.ContainsKey(name)) node[name] = previousAnswer[name]?.DeepClone();
+                continue;
+            }
+            var same = previousAnswer != null && previousAnswer["evidenceId"] != null &&
+                previousAnswer["evidence"]?["position"]?["reading"]?["question"]?.ToString() ==
+                node["evidence"]?["position"]?["reading"]?["question"]?.ToString();
+            node["evidenceId"] = same ? previousAnswer!["evidenceId"]!.DeepClone() : JsonValue.Create(Guid.NewGuid());
+            var semanticChange = previousAnswer == null || new[] { "judgement", "correction", "basis", "evidence" }
+                .Any(k => !JsonNode.DeepEquals(previousAnswer[k], node[k]));
+            node["revision"] = same ? (previousAnswer!["revision"]?.GetValue<int>() ?? 1) + (semanticChange ? 1 : 0) : 1;
+            node["quality"] = node["judgement"]!.ToString() == "unclear" ? "uncertain" : "valid";
+            node["reviewRunId"] = run;
         }
         if (patch) VerifyPreserved(saved!, document, changed);
         var json = document.ToJsonString(JsonSerializerOptions.Web);
@@ -143,12 +166,12 @@ public sealed partial class HomeworkReview
         }
         var audit = " " + JsonSerializer.Serialize(new
         {
-            source = "mcp", skill = "1.6.0", validation.Mode, requestId, changedPages = validation.Positions,
+            source = "mcp", skill = Skill.Split('/')[1], validation.Deferred, validation.Mode, requestId, changedPages = validation.Positions,
             keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
             editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
         });
         if (!await domain.ReviewHomeworkAsync(homework.Id, scope.Actor.ToString(), validation.Comment,
-            validation.Grade, homework.AssignmentVersion, ct, requestId, audit))
+            validation.Grade, homework.AssignmentVersion, ct, requestId, audit, validation.Deferred))
             throw new ReviewConflict("Homework unavailable.");
 
         // Read the actual JSONB and review back before committing the encompassing transaction.
@@ -163,7 +186,7 @@ public sealed partial class HomeworkReview
                 !JsonNode.DeepEquals(JsonNode.Parse(saved.DocumentJson), JsonNode.Parse(pages[i].Document))).Any())
             throw new ReviewConflict("Stored review did not match the preview.");
         return Reply(new { verified = true, requestId, homework.Id, savedDetail.ReviewedAt, savedDetail.ReviewComments,
-            savedDetail.GradeValue, pages = pages.Select((p, i) => new { p.Position, action = ActionOf(p), p.Complete, p.Changed, p.Checks, p.Crosses,
+            savedDetail.GradeValue, gradeDeferred = validation.Deferred, pages = pages.Select((p, i) => new { p.Position, action = ActionOf(p), p.Complete, p.Changed, p.Checks, p.Crosses,
                 p.Unclear, p.NoAnswersReason, editToken = tokens[i] }) });
     }
 }
