@@ -10,6 +10,7 @@ public static class DatabaseInitializer
         await SchemaInitializer.InitializeAsync(context, loggerFactory);
         await UpgradeSchemaAsync(context, loggerFactory);
         await context.Database.ExecuteSqlRawAsync(ReviewQueueSchema.Sql);
+        await context.Database.ExecuteSqlRawAsync(ReviewSignals.Sql);
         // StorageReferences is retired (ADR-0030 step 4): drop the snapshot table if an earlier release created it.
         await context.Database.ExecuteSqlRawAsync("""
             DROP TABLE IF EXISTS storage_reference_snapshot;

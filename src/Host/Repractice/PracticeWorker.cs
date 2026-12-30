@@ -13,45 +13,57 @@ public sealed class PracticeWorker(IServiceScopeFactory factory, IConfiguration 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (config["Repractice:PortalKey"] is not { Length: >= 32 }) return;
+        await using var wake = new WorkSignal();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await using var scope = factory.CreateAsyncScope();
-                var services = scope.ServiceProvider;
-                var db = services.GetRequiredService<HomeworkDbContext>();
-                var doc = await db.PracticeDocuments.Where(x => x.Due <= DateTimeOffset.UtcNow)
-                    .OrderBy(x => x.Due).FirstOrDefaultAsync(stoppingToken);
-                if (doc != null)
-                {
-                    doc.Due = DateTimeOffset.UtcNow.AddMinutes(22);
-                    if (doc.Kind == "preview") doc.State = "expiring";
-                    doc.Version++;
-                    await db.SaveChangesAsync(stoppingToken);
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                    timeout.CancelAfter(TimeSpan.FromMinutes(20));
-                    try { await ProcessAsync(services, db, doc, timeout.Token); }
-                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                    {
-                        log.LogWarning("Repractice processing failed ({Category})", ex.GetType().Name);
-                        if (doc.State == Grading)
-                        {
-                            var failed = doc.Read<Paper>();
-                            failed.State = doc.State = Failed;
-                            doc.Due = null;
-                            doc.Write(failed);
-                        }
-                        else doc.Due = DateTimeOffset.UtcNow.AddMinutes(5);
-                    }
-                    await db.SaveChangesAsync(stoppingToken);
-                    continue;
-                }
+                var due = await DrainOneAsync(wake, stoppingToken);
+                if (due == DateTimeOffset.MinValue) continue;
+                await wake.WaitAsync(due, stoppingToken);
+                continue;
             }
-            catch (DbUpdateConcurrencyException) { }
+            catch (DbUpdateConcurrencyException) { continue; }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             { log.LogWarning("Repractice queue unavailable ({Category})", ex.GetType().Name); }
-            await Task.Delay(2000, stoppingToken);
+            await wake.DisposeAsync();
+            await Task.Delay(5000, stoppingToken);
         }
+    }
+
+    private async Task<DateTimeOffset?> DrainOneAsync(WorkSignal wake, CancellationToken stoppingToken)
+    {
+        await using var scope = factory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomeworkDbContext>();
+        if (db.Database.IsRelational()) await wake.ListenAsync(db.Database.GetConnectionString()!, stoppingToken);
+        var doc = await db.PracticeDocuments.Where(x => x.Due <= DateTimeOffset.UtcNow)
+            .OrderBy(x => x.Due).FirstOrDefaultAsync(stoppingToken);
+        if (doc != null)
+        {
+            doc.Due = DateTimeOffset.UtcNow.AddMinutes(22);
+            if (doc.Kind == "preview") doc.State = "expiring";
+            doc.Version++;
+            await db.SaveChangesAsync(stoppingToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            timeout.CancelAfter(TimeSpan.FromMinutes(20));
+            try { await ProcessAsync(services, db, doc, timeout.Token); }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                log.LogWarning("Repractice processing failed ({Category})", ex.GetType().Name);
+                if (doc.State == Grading)
+                {
+                    var failed = doc.Read<Paper>();
+                    failed.State = doc.State = Failed;
+                    doc.Due = null;
+                    doc.Write(failed);
+                }
+                else doc.Due = DateTimeOffset.UtcNow.AddMinutes(5);
+            }
+            await db.SaveChangesAsync(stoppingToken);
+            return DateTimeOffset.MinValue;
+        }
+        return await db.PracticeDocuments.MinAsync(d => d.Due, stoppingToken);
     }
 
     private static async Task ProcessAsync(IServiceProvider services, HomeworkDbContext db, PracticeDocument doc, CancellationToken ct)

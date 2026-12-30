@@ -334,6 +334,14 @@ public sealed class PhotoReviewTests
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("validate", ready with { PreviewTokens = tokens.AsEnumerable().Reverse().ToArray() }));
         await Assert.ThrowsAsync<HomeworkValidationException>(() => Run("validate", ready with { GradeValue = 0 }));
         var valid = (await Run("validate", ready)).GetProperty("data");
+        Assert.Equal(1L, await database.ScalarAsync<long>("SELECT count(*) FROM review_task WHERE state='pending' AND payload->>'category'='initial'"));
+        await using (var rollback = database.Context())
+        {
+            await using var tx = await rollback.Database.BeginTransactionAsync();
+            await rollback.Database.ExecuteSqlRawAsync("DELETE FROM review_task; UPDATE homework SET status=2; UPDATE homework SET status=2");
+            Assert.Equal(1L, await rollback.Database.SqlQueryRaw<long>("SELECT count(*) AS \"Value\" FROM review_task").SingleAsync());
+            await tx.RollbackAsync();
+        }
         var claim = (await Run("claim", new Input(id))).GetProperty("data");
         var lease = new ReviewWork.Ticket(TaskId: claim.GetProperty("taskId").GetGuid(),
             Lease: claim.GetProperty("lease").GetGuid());
