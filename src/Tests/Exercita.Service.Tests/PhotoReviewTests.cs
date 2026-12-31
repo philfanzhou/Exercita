@@ -289,7 +289,23 @@ public sealed class PhotoReviewTests
         imported = imported with { Mode = "upgrade" };
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported with { GradeValue = 88 }));
         Assert.True((await Run("marking-submit", imported)).GetProperty("verified").GetBoolean());
-        Assert.True((await Run("marking-submit", imported)).GetProperty("replayed").GetBoolean());
+        var current = await Run("marking-submit", imported);
+        Assert.True(current.GetProperty("replayed").GetBoolean());
+        var moved = imported.Questions![0] with
+        {
+            Answers = [correct with { Position = new Area(source, .52, .30, .64, .37) }]
+        };
+        var fix = imported with { RequestId = Guid.NewGuid(), Snapshot = current.GetProperty("snapshot").GetString(),
+            Mode = "placement", Questions = [moved] };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", fix with { GradeValue = 1 }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", fix with
+        {
+            Questions = [moved with { Answers = [moved.Answers[0] with { StudentAnswer = "changed" }] }]
+        }));
+        var placed = await Run("marking-submit", fix);
+        Assert.True(placed.GetProperty("verified").GetBoolean());
+        Assert.Equal(.52, placed.GetProperty("result").GetProperty("questions")[0].GetProperty("answers")[0]
+            .GetProperty("position").GetProperty("x0").GetDouble());
         await using (var db = database.Context())
         {
             var kept = await db.HomeworkDetails.SingleAsync(d => d.HomeworkId == existing);

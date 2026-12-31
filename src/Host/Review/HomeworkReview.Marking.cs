@@ -159,7 +159,11 @@ public sealed partial class HomeworkReview
         if (op is "marking-collect" or "marking-recrop")
             return await CollectQuestionAsync(scope, view, Original, op == "marking-recrop", ct);
         if (op != "marking-submit") return Results.NotFound();
-        var revision = b.Mode == "revision";
+        var placement = b.Mode == "placement";
+        var revision = b.Mode == "revision" || placement;
+        if (placement && (homework?.Status != 3 || b.Work != null || b.Comment != null ||
+            b.GradeValue != null || b.DeferGrade || paper != null))
+            throw new ReviewConflict("Only change evidence placement on reviewed homework.");
         var upgrade = b.Mode == "upgrade";
         var hasPrior = material.Pages.Any(p => p.EditToken != null) || homework?.Status == 3;
         if (upgrade && (!hasPrior || prior.Any(p => p != null) || b.Work != null || b.Comment != null ||
@@ -168,7 +172,7 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Upgrade only unstructured manual reviews without changing the assessment.");
         if (revision && material.Pages.Any(p => p.Document != null && ReadPage(p) == null))
             throw new ReviewConflict("Reload the complete reviewed source before editing.");
-        if (b.CropRegions != null || b.Composition != null || b.RequestId == Guid.Empty || b.Mode is not (null or "initial" or "revision" or "upgrade") ||
+        if (b.CropRegions != null || b.Composition != null || b.RequestId == Guid.Empty || b.Mode is not (null or "initial" or "revision" or "upgrade" or "placement") ||
             revision != (old.Length != 0) || !revision && !upgrade && hasPrior)
             throw new ReviewConflict("Supply a request ID and explicitly revise existing marking results.");
         if (b.Questions == null || b.Questions.Any(q => q == null)) throw new ReviewConflict("Questions required.");
@@ -187,10 +191,10 @@ public sealed partial class HomeworkReview
                 previous.Answers.Any(a => !q.Answers.Any(n => n.EvidenceId == a.EvidenceId && n.Ref == a.Ref)))
                 throw new ReviewConflict("Do not drop or reidentify existing responses.");
         }
-        var comment = b.Comment?.Trim() ?? (revision ? view.Result?.Comment : null) ?? "";
-        var grade = b.GradeValue ?? (revision ? detail?.GradeValue : null);
+        var comment = placement ? prior[0]?.Comment ?? "" : b.Comment?.Trim() ?? (revision ? view.Result?.Comment : null) ?? "";
+        var grade = placement ? null : b.GradeValue ?? (revision ? detail?.GradeValue : null);
         if (comment.Length > 80 || comment.Any(char.IsControl)) throw new ReviewConflict("Invalid overall comment.");
-        if (homework != null && !upgrade)
+        if (homework != null && !upgrade && !placement)
         {
             if (!b.DeferGrade) HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, grade);
             else if (grade != null || homework.GradingType == "CommentOnly")
@@ -199,6 +203,9 @@ public sealed partial class HomeworkReview
                 throw new ReviewConflict("Resolve uncertain answers before numeric grading.");
         }
         else if (grade != null || b.DeferGrade) throw new ReviewConflict("Only homework accepts grades.");
+        if (placement && (old.Length != questions.Length || old.Any(previous =>
+            !questions.Any(current => current.Id == previous.Id && SemanticDigest(previous) == SemanticDigest(current)))))
+            throw new ReviewConflict("A placement fix cannot add, remove or change a response.");
         if (revision && b.Work?.Category == "location" &&
             (old.Length != questions.Length || old.Any(q => SemanticDigest(q) != SemanticDigest(questions.Single(n => n.Id == q.Id))) ||
              grade != view.Result?.GradeValue || comment != (view.Result?.Comment ?? "")))
