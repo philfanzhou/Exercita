@@ -166,6 +166,10 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Only change evidence placement on reviewed homework.");
         var upgrade = b.Mode == "upgrade";
         var hasPrior = material.Pages.Any(p => p.EditToken != null) || homework?.Status == 3;
+        // A teacher may annotate a submitted photo before publishing the first assessment.
+        var annotatedSubmission = b.Mode == "initial" && homework?.Status == 2 && paper == null &&
+            hasPrior && prior.All(p => p == null) &&
+            material.Pages.All(p => p.Document == null || IsManualPage(p.Document));
         if (upgrade && (!hasPrior || prior.Any(p => p != null) || b.Work != null || b.Comment != null ||
             b.GradeValue != null || b.DeferGrade || paper != null || homework is { Status: not 3 } ||
             material.Pages.Any(p => p.Document != null && !IsManualPage(p.Document))))
@@ -173,7 +177,7 @@ public sealed partial class HomeworkReview
         if (revision && material.Pages.Any(p => p.Document != null && ReadPage(p) == null))
             throw new ReviewConflict("Reload the complete reviewed source before editing.");
         if (b.CropRegions != null || b.Composition != null || b.RequestId == Guid.Empty || b.Mode is not (null or "initial" or "revision" or "upgrade" or "placement") ||
-            revision != (old.Length != 0) || !revision && !upgrade && hasPrior)
+            revision != (old.Length != 0) || !revision && !upgrade && hasPrior && !annotatedSubmission)
             throw new ReviewConflict("Supply a request ID and explicitly revise existing marking results.");
         if (b.Questions == null || b.Questions.Any(q => q == null)) throw new ReviewConflict("Questions required.");
         var questions = revision ? old.Where(q => !b.Questions.Any(n => n.Id == q.Id)).Concat(b.Questions).ToArray() : b.Questions;
@@ -270,7 +274,7 @@ public sealed partial class HomeworkReview
             // Recovery provenance belongs to the source, not to a model or a particular revision.
             if (source.Document != null && JsonNode.Parse(source.Document)?["recovery"] is JsonObject recovery)
                 json["recovery"] = recovery.DeepClone();
-            if (upgrade && source.Document != null)
+            if ((upgrade || annotatedSubmission) && source.Document != null)
             {
                 var before = JsonNode.Parse(source.Document)!["marks"]!.AsArray();
                 var after = json["marks"]!.AsArray();
