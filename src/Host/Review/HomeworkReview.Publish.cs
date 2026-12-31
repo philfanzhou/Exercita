@@ -180,15 +180,17 @@ public sealed partial class HomeworkReview
             keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
             editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
         });
-        if (!await domain.ReviewHomeworkAsync(homework.Id, scope.Actor.ToString(), validation.Comment,
+        var upgrade = scope.Body.Questions != null && validation.Mode == "upgrade";
+        if (!upgrade && !await domain.ReviewHomeworkAsync(homework.Id, scope.Actor.ToString(), validation.Comment,
             validation.Grade, homework.AssignmentVersion, ct, requestId, audit, validation.Deferred))
             throw new ReviewConflict("Homework unavailable.");
 
         // Read the actual JSONB and review back before committing the encompassing transaction.
         var savedPages = (await domain.GetAnnotationsAsync(homework.Id, ct)).ToDictionary(p => p.SourceImagePath);
         var savedDetail = await db.HomeworkDetails.AsNoTracking().SingleAsync(d => d.HomeworkId == homework.Id, ct);
-        if ((savedDetail.ReviewComments ?? string.Empty) != validation.Comment || savedDetail.GradeValue != validation.Grade ||
-            savedDetail.ReviewedBy != scope.Actor || !savedDetail.ImagePaths.SequenceEqual(paths) ||
+        if ((!upgrade && ((savedDetail.ReviewComments ?? string.Empty) != validation.Comment ||
+            savedDetail.GradeValue != validation.Grade || savedDetail.ReviewedBy != scope.Actor)) ||
+            !savedDetail.ImagePaths.SequenceEqual(paths) ||
             !await db.Homeworks.AsNoTracking().AnyAsync(h => h.Id == homework.Id && h.Status == 3, ct) ||
             paths.Where((path, i) => !savedPages.TryGetValue(path, out var saved) || saved.EditToken != tokens[i] ||
                 (pages[i].Keep ? saved.UpdatedBy != previous[path].UpdatedBy ||
