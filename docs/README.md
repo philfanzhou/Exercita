@@ -23,4 +23,5 @@ Exercita 负责作业布置、学生提交、教师评审和周期性打卡。
 
 [Commands, state, configuration and verification](modules/Homework/Repractice.md)
 
+- [Submission marking and mistake admission](modules/Homework/Marking.md)
 - [Review dispatch](modules/review-signals.md)

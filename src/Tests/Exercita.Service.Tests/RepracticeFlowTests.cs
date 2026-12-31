@@ -128,8 +128,7 @@ public class RepracticeFlowTests
         await using var database = await PostgresDatabase.CreateAsync();
         await using (var init = database.Context())
         {
-            await init.Database.EnsureCreatedAsync();
-            await init.Database.ExecuteSqlRawAsync(PracticeDocument.Schema);
+            await DatabaseInitializer.InitializeAsync(init, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
         }
         var student = Guid.NewGuid().ToString();
         var q = Guid.NewGuid();

@@ -24,6 +24,10 @@ public sealed partial class HomeworkReview
         var task = await queue.Lock(ct);
         queue.Require(task, version);
         var target = ReviewQueueStore.Target(task!);
+        if (s.Body.Questions != null && target.Category != "initial" &&
+            (s.Body.Work.Category != target.Category || target.Category is "crop" or "wrongCrop" or "cause" ||
+             ReviewQueueStore.Suggestion(target.Category!)))
+            throw new ReviewConflict("Use the operation and category of the claimed feedback.");
         if (target.Page > 0 && !pages.Any(p => !p.Keep && p.Position == target.Page) ||
             target.Reference != null && !pages.Any(p => !p.Keep && (target.Page == 0 || target.Page == p.Position)
                 && p.Changed?.Contains(target.Reference) == true))

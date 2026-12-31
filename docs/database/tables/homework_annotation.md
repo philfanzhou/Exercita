@@ -23,3 +23,7 @@ Skill 1.4.0 adds optional reviewMeta with schemaVersion, skillVersion, origin, e
 Skill 1.6.0 optionally stores [coverage-1](../../modules/Homework/NormalHomeworkLifecycle.md#spatial-coverage-and-targeted-recovery-skill-160) in reviewMeta.coverage in the existing JSONB document. Region slots and recovered refs refer to current evidence, including grouped consequences. Treat absent coverage as unknown. Document completeness and coverage are independent. Page edits invalidate the previous coverage. No new table, column or backfill.
 
 New machine evidence carries evidenceId, revision, quality and reviewRunId. Revision distinguishes material verdict changes from layout-only edits. Use review_task for current dispute state, the JSONB evidence for the original judgement and data_feedback for scoped reports. Both tables are initialized by DatabaseInitializer. Preserve these tables during rollback.
+
+## Structured marking
+
+For [marking submissions](../../modules/Homework/Marking.md), document_json.marking stores the questions beginning on that page, with server-managed receipts and the overall comment on page one. Cross-page responses use normalized source references. reviewEvidence links marks to markingQuestionId and evidenceId. Visual editor saves preserve the server-owned marking member independently of mark batch changes.

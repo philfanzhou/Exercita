@@ -94,8 +94,26 @@ public sealed class PhotoReviewTests
     {
         public byte[] Image { get; set; } = [];
         public HttpClient CreateClient(string name) => new(this, false) { BaseAddress = new Uri("http://photos.invalid") };
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Image) });
+        public HashSet<Guid> Admitted { get; } = [];
+        public bool SyncUnavailable { get; set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method == HttpMethod.Get) return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Image) };
+            var admission = JsonSerializer.Deserialize<JsonElement>((await request.Content!.ReadAsByteArrayAsync(ct)))
+                .GetProperty("admission");
+            if (request.RequestUri!.AbsolutePath.EndsWith("/sync",StringComparison.Ordinal) && SyncUnavailable)
+                return new(HttpStatusCode.ServiceUnavailable);
+            if (request.RequestUri.AbsolutePath.EndsWith("/admit",StringComparison.Ordinal))
+            {
+                var question = admission.GetProperty("question");
+                Assert.Equal(3,question.GetProperty("answers").GetArrayLength());
+                // Emenda compares the nested basis against the JSON stored in the native annotation.
+                Assert.False(question.GetProperty("answers")[1].GetProperty("basis").TryGetProperty("options", out _));
+                Assert.Equal(2,admission.GetProperty("images").GetArrayLength());
+                Admitted.Add(question.GetProperty("id").GetGuid());
+            }
+            return new(HttpStatusCode.OK) { Content = System.Net.Http.Json.JsonContent.Create(new { ids = Admitted }) };
+        }
     }
 
     private sealed class RejectReview(HomeworkDbContext db) : IUnitOfWork
@@ -134,6 +152,104 @@ public sealed class PhotoReviewTests
         Assert.True((run with { Kind = "rows" }).InspectionArea(right).Height < 1);
         Assert.Equal(new Target(.5, 0, .5, 1), (run with { Box = right[0] })
             .InspectionArea([left, left with { Y = .3 }, left with { Y = .4 }]));
+    }
+
+    [ReviewFact]
+    public async Task MarkingRoundTripsCrossPageQuestionsAsync()
+    {
+        await using var database = await PostgresDatabase.CreateAsync();
+        var student = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var grant = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var paths = Enumerable.Range(1, 2).Select(_ => $"uploads/homework/{id}/{student}/{Guid.NewGuid():N}.jpg").ToList();
+        await using (var db = database.Context())
+        {
+            await DatabaseInitializer.InitializeAsync(db, NullLoggerFactory.Instance);
+            db.Homeworks.Add(new HomeworkEntity { Id = id, StudentId = student.ToString(), Status = 2, Subject = 5,
+                TeacherId = actor, Title = "Test", GradingType = "CommentOnly" });
+            db.HomeworkDetails.Add(new HomeworkDetailEntity { HomeworkId = id, ImagePaths = paths,
+                SubmittedAt = DateTimeOffset.Parse("2026-01-01T16:01:00Z") });
+            await db.SaveChangesAsync();
+        }
+        using var photos = new Photos();
+        using var drafts = new ReviewDrafts();
+        var renderer = new WorksheetRenderer(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Worksheets:RendererPath"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_RENDERER") }).Build());
+        async Task<JsonElement> Run(string operation, Input input, int subject = 5, bool fail = false)
+        {
+            await using var db = database.Context();
+            var domain = new HomeworkDomainService(new HomeworkRepository(db), new HomeworkDetailRepository(db),
+                new HomeworkProcessLogRepository(db), new HomeworkDailySubmissionRepository(db),
+                fail ? new RejectReview(db) : new UnitOfWork(db),
+                NullLogger<HomeworkDomainService>.Instance, new HomeworkAnnotationRepository(db));
+            var service = new HomeworkReview(db, domain, renderer, drafts, photos,
+                new PracticeProviders(photos, new ConfigurationBuilder().AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["Repractice:StudentUrl"] = "http://photos.invalid",
+                        ["Repractice:StudentKey"] = "test" }).Build(), renderer));
+            var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation == "marking-submit", input),
+                operation, default);
+            return result is IValueHttpResult response
+                ? JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web) : default;
+        }
+        photos.Image = (await Run("context",new(id))).GetProperty("images")[0].GetBytesFromBase64();
+        var view = await Run("marking-context", new(id));
+        var first = view.GetProperty("pages")[0].GetProperty("sourceId").GetGuid();
+        var second = view.GetProperty("pages")[1].GetProperty("sourceId").GetGuid();
+        var stem = new Area(first,.12,.12,.85,.34);
+        var box = new Area(second,.44,.65,.52,.78);
+        var wrong = new Response(Guid.NewGuid(),"3-2","wrong",box,"8","4","Subtract.",
+            new("quantity","Subtract.","7 minus 3"),"Subtract.",box);
+        var correct = new Response(Guid.NewGuid(),"3-1","correct",new(first,.44,.19,.52,.32),"4","4");
+        var question = new Question(Guid.NewGuid(),false,[stem,box],[correct,wrong],"3","Calculate.");
+        var uncertain = new Response(Guid.NewGuid(),"3-3","unclear",null,Reason:"Blurred ink.");
+        question = question with { Answers = [correct,wrong,uncertain] };
+        var partial = new Question(Guid.NewGuid(),true,[stem],
+            [new(Guid.NewGuid(),"4-1","missing",new(first,.44,.65,.52,.78),Basis:new("other","Visible blank line."),Hint:"Finish the answer.")]);
+        var input = new Input(id,Snapshot:view.GetProperty("snapshot").GetString(),
+            Questions:[question,partial],RequestId:Guid.NewGuid());
+        var invalid = await Run("marking-submit",input with { Questions = [question with
+            { Answers = [correct with { Hint = "Good" }, wrong with { Hint = null }] }] });
+        Assert.Equal(2,invalid.GetProperty("errors").GetArrayLength());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run("marking-submit",input,fail:true));
+        var result = await Run("marking-submit",input);
+        Assert.True(result.GetProperty("verified").GetBoolean());
+        var reloaded = await Run("marking-context",new(id));
+        var stored = reloaded.GetProperty("result").GetProperty("questions")[0];
+        Assert.Equal(3,stored.GetProperty("answers").GetArrayLength());
+        Assert.Equal(second,stored.GetProperty("regions")[1].GetProperty("sourceId").GetGuid());
+        Assert.True((await Run("marking-submit",input)).GetProperty("replayed").GetBoolean());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit",input with { Comment = "Changed" }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit",input with { RequestId = Guid.NewGuid() }));
+        var pending = await Run("marking-pending",new(id));
+        var candidate = Assert.Single(pending.GetProperty("items").EnumerateArray()).GetProperty("question");
+        Assert.Equal(question.Id,candidate.GetProperty("id").GetGuid());
+        Assert.Equal(3,candidate.GetProperty("answers").GetArrayLength());
+        Assert.Equal(2,(await Run("marking-pending",new(id,IncludeIncomplete:true))).GetProperty("items").GetArrayLength());
+        Assert.Single((await Run("marking-pending",new())).GetProperty("items").EnumerateArray());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-collect",input with {
+            Snapshot = result.GetProperty("snapshot").GetString(), MarkingQuestionId = partial.Id, CropRegions = [stem] }));
+        Assert.Empty((await Run("marking-pending",new(Kind:"repractice"))).GetProperty("items").EnumerateArray());
+        var collect = new Input(id,Snapshot:result.GetProperty("snapshot").GetString(),
+            RequestId:Guid.NewGuid(),MarkingQuestionId:question.Id,CropRegions:[stem,box],Composition:new([[0],[1]]));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-collect",collect with { Composition = new([[0,0]]) }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-collect",collect with {
+            CropRegions = [stem,box with { SourceId = Guid.NewGuid() }] }));
+        await Run("marking-collect",collect);
+        Assert.Empty((await Run("marking-pending",new(id))).GetProperty("items").EnumerateArray());
+        var revision = input with { Snapshot = result.GetProperty("snapshot").GetString(), Mode = "revision",
+            RequestId = Guid.NewGuid(), Questions = [question with { Answers = [correct,wrong with {
+                Judgement = "correct", Reason = null, Hint = null, Target = null, Basis = null },uncertain] }] };
+        photos.SyncUnavailable = true;
+        var savedRevision = await Run("marking-submit",revision);
+        Assert.True(savedRevision.GetProperty("verified").GetBoolean());
+        Assert.Equal(question.Id,Assert.Single(savedRevision.GetProperty("pendingSync").EnumerateArray()).GetGuid());
+        photos.SyncUnavailable = false;
+        var replay = await Run("marking-submit",revision);
+        Assert.True(replay.GetProperty("replayed").GetBoolean());
+        Assert.Empty(replay.GetProperty("pendingSync").EnumerateArray());
+        photos.Admitted.Clear();
+        Assert.Empty((await Run("marking-pending",new(id))).GetProperty("items").EnumerateArray());
     }
 
     [ReviewFact]

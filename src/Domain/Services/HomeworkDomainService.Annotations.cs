@@ -92,11 +92,12 @@ public partial class HomeworkDomainService
     private static string PreserveReviewEvidence(string? previous, string incoming)
     {
         var next = JsonNode.Parse(incoming)!.AsObject();
-        var stripped = next.Remove("reviewEvidence") | next.Remove("reviewMeta");
+        var stripped = next.Remove("marking") | next.Remove("reviewEvidence") | next.Remove("reviewMeta");
         if (previous == null || JsonNode.Parse(previous) is not JsonObject prior ||
             prior["reviewEvidence"] is not JsonArray evidence)
             return stripped ? next.ToJsonString() : incoming;
 
+        if (prior["marking"] != null) next["marking"] = prior["marking"]!.DeepClone();
         static Dictionary<string, JsonArray> Groups(JsonObject doc) => doc["marks"]!.AsArray()
             .OfType<JsonObject>().Where(mark => mark["batchId"] != null)
             .GroupBy(mark => mark["batchId"]!.ToString())

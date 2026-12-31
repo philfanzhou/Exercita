@@ -52,8 +52,24 @@ public static class ReviewRoutes
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        AllowDuplicateProperties = false, MaxDepth = 10
+        AllowDuplicateProperties = false,
+        MaxDepth = 18
     };
+
+    private sealed record MarkingRequest(Guid Id, string Kind, string? Snapshot, Guid RequestId,
+        HomeworkReview.Question[]? Questions, string? Comment, decimal? GradeValue, string? Mode,
+        bool DeferGrade, ReviewWork.Ticket? Work, int Offset, int? Subject, Guid SourceId,
+        Guid MarkingQuestionId, HomeworkReview.Area[]? Regions, HomeworkReview.Composition? Composition,
+        bool IncludeIncomplete);
+    private sealed record MarkingScope(Guid Actor, Guid Student, Guid Grant, int[] Subjects, bool Write, MarkingRequest Body)
+    {
+        public HomeworkReview.Scope ToScope() => new(Actor, Student, Grant, Subjects, Write,
+            new(Body.Id, Kind: Body.Kind, Snapshot: Body.Snapshot, RequestId: Body.RequestId,
+                Questions: Body.Questions, Comment: Body.Comment, GradeValue: Body.GradeValue, Mode: Body.Mode,
+                DeferGrade: Body.DeferGrade, Work: Body.Work, Offset: Body.Offset, Subject: Body.Subject, SourceId: Body.SourceId,
+                MarkingQuestionId: Body.MarkingQuestionId, CropRegions: Body.Regions, Composition: Body.Composition,
+                IncludeIncomplete: Body.IncludeIncomplete));
+    }
 
     public static void MapHomeworkReview(this WebApplication app)
     {
@@ -68,14 +84,25 @@ public static class ReviewRoutes
                 return Results.Unauthorized();
             try
             {
-                // Only whole-submission validation carries audit receipts for up to 100 pages.
-                if (operation == "validate" &&
+                // Whole-submission requests carry the question inventory or validation receipts.
+                if ((operation == "validate" || operation == "marking-submit") &&
                     http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                     limit.MaxRequestBodySize = 1152 * 1024;
-                var scope = await http.Request.ReadFromJsonAsync<HomeworkReview.Scope>(Options, ct);
+                HomeworkReview.Scope? scope;
+                if (operation.StartsWith("marking-", StringComparison.Ordinal))
+                {
+                    var request = await http.Request.ReadFromJsonAsync<MarkingScope>(Options, ct);
+                    if (request?.Body == null) return Results.BadRequest();
+                    scope = request.ToScope();
+                }
+                else
+                {
+                    scope = await http.Request.ReadFromJsonAsync<HomeworkReview.Scope>(Options, ct);
+                    if (scope?.Body?.Questions != null || scope?.Body?.CropRegions != null) return Results.BadRequest();
+                }
                 if (scope?.Body == null || scope.Student == Guid.Empty || scope.Actor == Guid.Empty ||
                     scope.Grant == Guid.Empty || scope.Subjects is not { Length: > 0 and <= 9 } ||
-                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation == "submit" || ReviewWork.ReviewQueueStore.Mutating(operation)))
+                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation is "submit" or "marking-submit" or "marking-collect" or "marking-recrop" || ReviewWork.ReviewQueueStore.Mutating(operation)))
                     return Results.StatusCode(403);
                 return await service.ExecuteAsync(scope, operation, ct);
             }

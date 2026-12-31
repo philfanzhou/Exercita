@@ -29,7 +29,7 @@ public sealed partial class HomeworkReview
                 return new { d.Id, p.Title, d.Subject, d.State, p.SubmittedAt };
             }), next = docs.Length > 100 ? input.Offset + 100 : (int?)null });
         }
-        await using var tx = operation == "submit" ? await db.Database.BeginTransactionAsync(ct) : null;
+        await using var tx = operation is "submit" or "marking-submit" ? await db.Database.BeginTransactionAsync(ct) : null;
         if (tx != null)
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM homework_practice WHERE id={input.Id} FOR UPDATE", ct);
         var doc = await query.SingleOrDefaultAsync(d => d.Id == input.Id, ct);
@@ -107,6 +107,7 @@ public sealed partial class HomeworkReview
                     JsonSerializer.Deserialize<JsonElement>(a.DocumentJson))))
                 throw new ReviewConflict("Practice annotation readback failed.");
             if (work != null) await FinishAsync(scope, work, validation, ct);
+            else if (operation == "marking-submit") await CloseInitialAsync(scope,ct);
             await tx!.CommitAsync(ct);
             return Reply(new { verified = true, doc.Id, doc.Version, paper.State, paper.ConfirmedAt });
         }

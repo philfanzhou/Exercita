@@ -21,7 +21,10 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         string? Mode = null, bool ConfirmSummary = false, int[]? ChangedPages = null,
         Reading[]? Readings = null, Guid? DraftToken = null, Target? Crop = null,
         Region[]? Regions = null, bool Repair = false, Resolution[]? Resolutions = null, string Kind = "homework", int Offset = 0, Ticket? Work = null, bool DeferGrade = false, bool PendingOnly = false,
-        string[]? DetailRefs = null, bool AllCrosses = false, PageAudit[]? Audits = null)
+        string[]? DetailRefs = null, bool AllCrosses = false, PageAudit[]? Audits = null,
+        Guid RequestId = default, Question[]? Questions = null, Guid MarkingQuestionId = default,
+        Area[]? CropRegions = null, Composition? Composition = null, bool IncludeIncomplete = false,
+        Guid SourceId = default)
     {
         [System.Text.Json.Serialization.JsonIgnore]
         public Inventory? Coverage { get; internal init; }
@@ -69,6 +72,12 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             throw new ReviewConflict("Use detail selection only at preview and audits only at validation.");
         if (input.Offset < 0 || input.Subject.HasValue && !scope.Subjects.Contains(input.Subject.Value))
             throw new ReviewConflict("Invalid search scope.");
+        if (operation.StartsWith("marking-", StringComparison.Ordinal))
+        {
+            if (input.Kind is not ("homework" or "repractice" or "exam" or "worksheet"))
+                throw new ReviewConflict("Select a native marking source.");
+            if (operation == "marking-pending") return await PendingAsync(scope, ct);
+        }
         if (operation == "tasks" && input.Kind is "homework" or "repractice")
             return Reply(await Queue(scope).List(input.Offset, ct));
         if (operation is not ("list" or "tasks") && input.Id == Guid.Empty) throw new ReviewConflict("Select a material first.");
@@ -97,7 +106,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             return Reply(new { candidates = candidates.Take(100), next = candidates.Length > 100 ? input.Offset + 100 : (int?)null });
         }
 
-        await using var tx = operation == "submit"
+        await using var tx = operation is "submit" or "marking-submit" or "marking-collect" or "marking-recrop"
             ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct) : null;
         if (tx != null) await ReviewRoutes.LockAsync(db, input.Id, ct);
         var row = await submissions.SingleOrDefaultAsync(s => s.h.Id == input.Id, ct);
@@ -125,6 +134,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             throw new ReviewConflict("A complete set of original submission photos is required.");
 
         var previous = (await domain.GetAnnotationsAsync(input.Id, ct)).ToDictionary(a => a.SourceImagePath);
+        if (operation == "submit" && previous.Values.Any(a =>
+            System.Text.Json.Nodes.JsonNode.Parse(a.DocumentJson)?["marking"] != null))
+            throw new ReviewConflict("Revise this structured result through marking-submit.");
         var saved = paths.Select((path, index) => Stored(previous.GetValueOrDefault(path), index + 1)).ToArray();
         var bindings = paths.Select((path, index) => Convert.ToHexString(SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new
@@ -150,6 +162,28 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             CheckTarget(input.Work, paths.Select(p => previous.GetValueOrDefault(p)?.EditToken).ToArray());
             return Reply(await Queue(scope).Execute(operation, homework.Subject, version, ct,
                 canStart: homework.Status == 2 && previous.Count == 0));
+        }
+        if (operation.StartsWith("marking-", StringComparison.Ordinal))
+        {
+            var attachments = await db.HomeworkAttachments.AsNoTracking().Where(a => a.HomeworkId == input.Id)
+                .OrderBy(a => a.SortOrder).ThenBy(a => a.Id).ToArrayAsync(ct);
+            var material = new Material(homework.Title ?? "Homework", homework.Subject, paths.Select(path =>
+                new Source(path, null, previous.GetValueOrDefault(path)?.EditToken,
+                    previous.GetValueOrDefault(path)?.DocumentJson)).ToArray(), version);
+            using var client = clients.CreateClient("review-images");
+            async Task<IResult> SaveMarking(Preview[] rendered, Validation validation)
+            {
+                var taskRow = await CheckSubmissionAsync(scope, version, rendered, ct);
+                var receiptId = Identity(scope.Student, input.Kind, input.Id, input.RequestId);
+                var result = await PublishAsync(scope, homework, previous, paths, rendered, validation, receiptId, ct);
+                if (taskRow != null) await FinishAsync(scope, taskRow, validation, ct);
+                else await CloseInitialAsync(scope,ct);
+                await tx!.CommitAsync(ct);
+                return result;
+            }
+            return await MarkingAsync(scope, operation, material, Fingerprint(new { snapshot, attachments }),
+                pos => client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
+                    Uri.EscapeDataString(paths[pos - 1]), ct), SaveMarking, null, ct, homework, detail, attachments);
         }
         if (operation == "context")
         {

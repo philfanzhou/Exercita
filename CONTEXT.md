@@ -65,3 +65,5 @@ _Avoid_: Plan Progress、Check-In Statistics、Daily Submission
 ## Mistake re-practice
 
 A learner or an authorized teacher assigns a printable **MistakeRepractice** homework to one student. The **saved list** is the composition draft for one owner, learner and subject. A **paper** is the immutable published PDF. A **return** is a page-indexed set of student photos. A **confirmed result** is the current decision for a whole catalog question, effective at the submission time after one authorized confirmation. Read the [operation and storage contract](docs/modules/Homework/Repractice.md).
+
+**Marking Question** is the complete question within a submission. It owns all identified responses and can reference several photos. One confirmed error, incomplete response or visible blank qualifies a complete question for admission. A returned practice paper never creates a new mistake.

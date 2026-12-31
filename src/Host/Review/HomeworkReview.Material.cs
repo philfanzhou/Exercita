@@ -104,6 +104,10 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Invalid page count or subject.");
         var snapshot = Fingerprint(new { scope.Student, scope.Grant, scope.Actor, input.Id, input.Kind,
             material.Revision, material.Subject, Skill });
+        if (operation.StartsWith("marking-", StringComparison.Ordinal))
+            return await MarkingAsync(scope, operation, material, snapshot, fetch, save!, paper, ct);
+        if (operation == "submit" && material.Pages.Any(p => ReadPage(p) != null))
+            throw new ReviewConflict("Revise this structured result through marking-submit.");
         var bindings = material.Pages.Select((p,i) => Fingerprint(new { snapshot, i, p.Key, p.EditToken })).ToArray();
         var saved = material.Pages.Select((p,i) => p.Document == null ? null :
             Stored(new HomeworkAnnotationModel { DocumentJson = p.Document }, i + 1)).ToArray();

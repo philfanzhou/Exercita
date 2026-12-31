@@ -40,7 +40,7 @@ public sealed partial class HomeworkReview
     }
 
     private async Task<IResult> PreviewAsync(string snapshot, int position, byte[] image, string hash, Page source,
-        Input input, Preview? saved, string? previous, string binding, CancellationToken ct)
+        Input input, Preview? saved, string? previous, string binding, CancellationToken ct, Action<Preview>? capture = null)
     {
         var aspect = (double)source.Height / source.Width;
         ValidateAnswers(input.Answers, input.NoAnswersReason);
@@ -49,7 +49,7 @@ public sealed partial class HomeworkReview
         var (changed, frozen) = patch ? Compare(saved!, answers) :
             (answers.Select(a => a.Ref).ToArray(), Array.Empty<object>());
         var old = previous == null ? null : JsonNode.Parse(previous);
-        var automated = old?["reviewMeta"]?["origin"]?.ToString() == "mcp"
+        var automated = old?["reviewMeta"]?["origin"]?.ToString() is "mcp" or "marking"
             ? old["reviewEvidence"]?.AsArray().Select(e => e?["batchId"]?.ToString()).OfType<string>().ToHashSet() : null;
         var preserved = old?["marks"]?.AsArray()
             .Where(m => automated?.Contains(m?["batchId"]?.ToString() ?? "") != true).ToArray() ?? [];
@@ -102,7 +102,7 @@ public sealed partial class HomeworkReview
             var previousAnswer = prior?.OfType<JsonObject>().FirstOrDefault(x => x["ref"]?.ToString() == reference);
             if (previousAnswer != null && !changed.Contains(reference))
             {
-                foreach (var name in new[] { "evidenceId", "revision", "quality", "reviewRunId", "audit" })
+                foreach (var name in new[] { "evidenceId", "revision", "quality", "reviewRunId", "audit", "markingQuestionId" })
                     if (previousAnswer.ContainsKey(name)) node[name] = previousAnswer[name]?.DeepClone();
                 continue;
             }
@@ -121,6 +121,11 @@ public sealed partial class HomeworkReview
         if (json.Length > 1_000_000) throw new ReviewConflict("Review exceeds the annotation document size limit.");
         var page = new Preview(position, json, checks, crosses, unclear,
             input.NoAnswersReason, answers, hash, render.Placements, Changed: changed, Patched: patch, CoverageStatus: input.Coverage?.Status);
+        if (capture != null)
+        {
+            capture(page);
+            return Results.Ok();
+        }
         var previewToken = drafts.SetPreview(snapshot, position, page, null, binding);
         return Reply(new { position, previewToken, previewHash = PreviewHash(page, previewToken), changed, coverage = input.Coverage, frozenCount = frozen.Length, checks, crosses, unclear, input.NoAnswersReason,
             render.Placements, warnings = render.Placements.Where(p => p.Flags.Length > 0)
@@ -167,7 +172,7 @@ public sealed partial class HomeworkReview
         }
         var audit = " " + JsonSerializer.Serialize(new
         {
-            source = "mcp", skill = Skill.Split('/')[1], validation.Deferred, validation.Mode, requestId, changedPages = validation.Positions,
+            source = scope.Body.Questions == null ? "mcp" : "marking", skill = Skill.Split('/')[1], validation.Deferred, validation.Mode, requestId, changedPages = validation.Positions,
             keptPages = pages.Where(p => p.Keep).Select(p => p.Position),
             editedAnswers = pages.Sum(p => p.Changed?.Length ?? 0)
         });
@@ -178,7 +183,7 @@ public sealed partial class HomeworkReview
         // Read the actual JSONB and review back before committing the encompassing transaction.
         var savedPages = (await domain.GetAnnotationsAsync(homework.Id, ct)).ToDictionary(p => p.SourceImagePath);
         var savedDetail = await db.HomeworkDetails.AsNoTracking().SingleAsync(d => d.HomeworkId == homework.Id, ct);
-        if (savedDetail.ReviewComments != validation.Comment || savedDetail.GradeValue != validation.Grade ||
+        if ((savedDetail.ReviewComments ?? string.Empty) != validation.Comment || savedDetail.GradeValue != validation.Grade ||
             savedDetail.ReviewedBy != scope.Actor || !savedDetail.ImagePaths.SequenceEqual(paths) ||
             !await db.Homeworks.AsNoTracking().AnyAsync(h => h.Id == homework.Id && h.Status == 3, ct) ||
             paths.Where((path, i) => !savedPages.TryGetValue(path, out var saved) || saved.EditToken != tokens[i] ||
