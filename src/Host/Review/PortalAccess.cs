@@ -38,9 +38,9 @@ public static class PortalAccess
         if (!result.Succeeded || result.Principal == null)
             return Results.Challenge(authenticationSchemes: [ApiKeyHandler.SchemeName]);
         http.User = result.Principal;
-        var allowed = required != null && http.User.HasClaim(ApiKeyHandler.ScopeClaim, required);
+        var allowed = required != null && ApiKeyHandler.HasScope(http.User, required);
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(PortalAccess))
-            .LogInformation("Portal {AppId} requested {Scope}: allowed={Allowed}", http.User.Identity?.Name, required, allowed);
+            .LogInformation("Portal {AppId} requested {Scope}: allowed={Allowed}", ApiKeyHandler.GetAppId(http.User), required, allowed);
         return allowed ? null : Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 }

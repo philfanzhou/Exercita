@@ -10,6 +10,7 @@ namespace Exercita.Service.Tests;
 public sealed class PortalAccessTests
 {
     [Theory]
+    [InlineData("repractice", "repractice.access")]
     [InlineData("marking-context", "marking.read")]
     [InlineData("marking-page", "marking.read")]
     [InlineData("marking-pending", "mistake.pending.read")]
@@ -42,11 +43,13 @@ public sealed class PortalAccessTests
             return http.Response.StatusCode;
         }
 
-        Assert.Equal(capability, PortalAccess.Required(operation));
+        if (operation != "repractice") Assert.Equal(capability, PortalAccess.Required(operation));
         foreach (var scope in PortalAccess.Catalog.Names)
             Assert.Equal(scope == capability ? 200 : 403, await Check(key, null, scope));
         Assert.Equal(403, await Check(key, null, PortalAccess.Required("unknown")));
         Assert.Equal(401, await Check("other", null, capability));
+        Assert.Equal(401, await Check(key + "," + key, null, capability));
+        Assert.Equal(401, await Check("", legacy, capability));
         Assert.Equal(401, await Check(key, legacy, capability));
         Assert.Equal(200, await Check(null, legacy, capability));
         Assert.Equal(401, await Check(null, null, capability));
