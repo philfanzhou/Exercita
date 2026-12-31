@@ -65,3 +65,7 @@ After commit, Exercita immediately tries POST `/internal/v1/worksheet-catalog/qu
 The image build runs `node --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs` with the packaged Chromium. Run `node --test src/Host/renderer/repractice.test.cjs src/Host/renderer/picture-widths.test.cjs` locally with the matching browser. The tests measure printed stem and option pictures, font size and placement, check long titles and exact page ranges for answer spaces and manual breaks, compare the rasterized preview and official body, and verify divider removal, QR geometry and per-page scanning.
 
 For the PostgreSQL flow test set HOMEWORK_REFERENCE_TEST_CONNECTION to a disposable database admin connection, PRACTICE_TEST_RENDERER to the installed renderer directory and PRACTICE_TEST_S3 to an isolated S3rver endpoint with a practice bucket and its default test credentials. Run dotnet test src/Exercita.sln -c Release. The flow uses a real database, storage, Chromium, QR scanning and worker with controlled partner responses. Do not point it at production.
+
+## Direct native marking
+
+The [native submission API](Marking.md) supports an explicit confirmPractice flag for direct marking writes. Without a work ticket, the authorized caller can commit fully resolved practice in the same transaction as the annotations. Omit the flag for an incomplete draft. The existing work-ticket adoption and interactive confirmation paths remain available.

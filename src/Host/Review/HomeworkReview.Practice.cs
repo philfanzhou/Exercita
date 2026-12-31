@@ -69,6 +69,8 @@ public sealed partial class HomeworkReview
             ApplyResults(paper, pages);
             if (validation.Comment.Length > 0) paper.Comment = validation.Comment;
             if (paper.State != Practice.Completed) paper.State = Practice.Review;
+            if (input.ConfirmPractice && paper.State == Practice.Review)
+                paper.Confirm("agent:" + scope.Actor);
             if (work != null && input.Work?.Adopt == true && paper.State == Practice.Review)
             {
                 paper.AutoAccepted = paper.Items.Where(i => i.Result?.Outcome is "correct" or "wrong" or "blank" &&

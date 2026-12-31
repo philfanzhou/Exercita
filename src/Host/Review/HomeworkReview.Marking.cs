@@ -18,7 +18,38 @@ public sealed partial class HomeworkReview
     private sealed record SheetView(string Kind, Guid Id, Guid StudentId, int? Subject, string Title,
         string Snapshot, ImageRef[] Pages, Attachment[] Attachments, string? Instructions, string? SubmissionComments,
         string? GradingType, decimal? Maximum, object? Items, MarkedResult? Result);
-    private sealed record MarkedResult(Question[] Questions, string? Comment, decimal? GradeValue, int Revision);
+    private sealed record MarkedResult(Question[] Questions, string? Comment, decimal? GradeValue, int Revision,
+        MarkingStatus Status);
+    private sealed record PageIssue(Guid SourceId, int Position, LayoutWarning[] Warnings);
+    private sealed record MarkingStatus(bool AllKnownAnswersDecided, bool AnnotationsComplete,
+        string[] UnclearRefs, Guid[] IncompleteQuestions, PageIssue[] Layout, Guid[] SyncCandidates,
+        Guid[] CheckCrops, Guid LastRequestId, ImageRef[] UnreferencedPages, string? PracticeState);
+
+    private static ImageRef[] Unreferenced(Question[] questions, ImageRef[] pages)
+    {
+        var referenced = questions.SelectMany(q => q.Regions.Concat(q.Answers.SelectMany(Areas))).Select(a => a.SourceId).ToHashSet();
+        return pages.Where(p => !referenced.Contains(p.SourceId)).ToArray();
+    }
+
+    private static MarkingStatus StatusOf(Question[] questions, Receipt[] receipts, Material material, ImageRef[] pages,
+        string? practiceState)
+    {
+        var unclear = questions.SelectMany(q => q.Answers).Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
+        var incomplete = questions.Where(q => q.ContextMissing == true || q.Answers.Length == 0).Select(q => q.Id).ToArray();
+        var layout = new List<PageIssue>();
+        for (var i = 0; i < material.Pages.Length; i++)
+        {
+            if (material.Pages[i].Document is not { } json) continue;
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("reviewMeta", out var meta) && meta.TryGetProperty("layoutWarnings", out var node))
+                layout.Add(new(pages[i].SourceId, i + 1, node.Deserialize<LayoutWarning[]>(MarkingJson)!));
+        }
+        var annotated = !layout.SelectMany(p => p.Warnings).Any(w => w.Code is "MARK_OMITTED" or "NOTE_OMITTED");
+        return new(unclear.Length == 0 && incomplete.Length == 0, annotated, unclear, incomplete, layout.ToArray(),
+            practiceState == null ? receipts.SelectMany(r => r.Changed).Distinct().ToArray() : [],
+            practiceState == null ? receipts.LastOrDefault()?.CheckCrops ?? [] : [],
+            receipts.LastOrDefault()?.RequestId ?? Guid.Empty, Unreferenced(questions, pages), practiceState);
+    }
 
     private Task CloseInitialAsync(Scope scope, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -51,7 +82,8 @@ public sealed partial class HomeworkReview
             homework?.AssignmentInstructions ?? detail?.AssignmentInstructions, detail?.SubmissionComments, homework?.GradingType,
             homework?.GradingType switch { "Percentage" => 100m, "CommentOnly" => null, _ => homework?.MaxScore },
             paper?.Items.Select(i => new { i.Id, i.Number, i.Region }),
-            old.Length == 0 ? null : new(old, detail?.ReviewComments ?? paper?.Comment ?? prior[0]?.Comment, detail?.GradeValue, receipts.Length));
+            old.Length == 0 ? null : new(old, detail?.ReviewComments ?? paper?.Comment ?? prior[0]?.Comment, detail?.GradeValue, receipts.Length,
+                StatusOf(old, receipts, material, images, paper?.State)));
         if (material.Subject == null && old.Any(q => q.Subject == null || !scope.Subjects.Contains(q.Subject.Value)))
             return Results.StatusCode(403);
         if (op == "marking-context") return Results.Json(view);
@@ -71,6 +103,8 @@ public sealed partial class HomeworkReview
             b.DeferGrade,
             b.Mode
         });
+        // Retain receipt identity for all previously supported submissions.
+        if (b.ConfirmPractice) digest = Fingerprint(new { digest, b.ConfirmPractice });
         if (op == "marking-submit" && receipts.SingleOrDefault(r => r.RequestId == b.RequestId) is { } replay)
         {
             if (digest != replay.Digest) throw new ReviewConflict("Request ID reused with a different payload.");
@@ -78,6 +112,19 @@ public sealed partial class HomeworkReview
             return Results.Json(new { b.Id, b.RequestId, verified = true, replayed = true, snapshot, view.Result, pendingSync });
         }
         if (b.Snapshot != snapshot) throw new ReviewConflict("Reload the current submission.");
+        if (op == "marking-reconcile")
+        {
+            if (view.Result == null || b.Work != null || b.Questions != null || b.CropRegions != null ||
+                b.Composition != null || b.Kind == "repractice" || b.Comment != null || b.Mode != null ||
+                b.GradeValue != null || b.DeferGrade || b.MarkingQuestionId != Guid.Empty || b.SourceId != Guid.Empty)
+                throw new ReviewConflict("Select an existing marking revision without edits.");
+            var candidates = b.RequestId == Guid.Empty ? view.Result.Status.SyncCandidates :
+                receipts.SingleOrDefault(r => r.RequestId == b.RequestId)?.Changed ??
+                throw new ReviewConflict("Unknown submission request.");
+            var pendingSync = await SyncAsync(scope, view, candidates, ct);
+            return Results.Json(new { b.Id, snapshot, view.Result.Revision, checkedQuestionIds = candidates,
+                pendingSync, synchronized = pendingSync.Length == 0 });
+        }
         async Task<byte[]> Original(Guid sourceId)
         {
             var i = Array.IndexOf(pages, sourceId);
@@ -128,6 +175,8 @@ public sealed partial class HomeworkReview
             if (q.Subject != null && material.Subject != null && q.Subject != material.Subject ||
                 material.Subject == null && q.Subject == null)
                 throw new ReviewConflict("Each question must have an authorized subject consistent with its source.");
+            if (material.Subject == null && old.Any(o => o.Id == q.Id && o.Subject != q.Subject))
+                throw new ReviewConflict("A revision cannot change a question's subject.");
             if (old.SingleOrDefault(o => o.Id == q.Id) is { } previous &&
                 previous.Answers.Any(a => !q.Answers.Any(n => n.EvidenceId == a.EvidenceId && n.Ref == a.Ref)))
                 throw new ReviewConflict("Do not drop or reidentify existing responses.");
@@ -140,7 +189,7 @@ public sealed partial class HomeworkReview
             if (!b.DeferGrade) HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, grade);
             else if (grade != null || homework.GradingType == "CommentOnly")
                 throw new ReviewConflict("Only ungraded numeric work may defer scoring.");
-            if (grade != null && questions.Any(q => q.Answers.Any(a => a.Judgement == "unclear")))
+            if (grade != null && questions.Any(q => q.ContextMissing == true || q.Answers.Length == 0 || q.Answers.Any(a => a.Judgement == "unclear")))
                 throw new ReviewConflict("Resolve uncertain answers before numeric grading.");
         }
         else if (grade != null || b.DeferGrade) throw new ReviewConflict("Only homework accepts grades.");
@@ -151,9 +200,17 @@ public sealed partial class HomeworkReview
         var all = questions.SelectMany(q => q.Answers.Select(a => (q, a, render: ToAnswer(q, a)))).ToArray();
         var changed = questions.Where(q => old.SingleOrDefault(o => o.Id == q.Id) is { } before &&
             SemanticDigest(q) != SemanticDigest(before)).Select(q => q.Id).ToArray();
+        var checkCrops = questions.Where(q => q.HasError && q.ContextMissing == false &&
+            old.SingleOrDefault(o => o.Id == q.Id) is { HasError: true } before &&
+            CropDigest(q) != CropDigest(before)).Select(q => q.Id).ToArray();
         if (paper != null && (questions.Length != paper.Items.Count ||
             paper.Items.Any(i => questions.Count(q => q.Number == i.Number.ToString() && q.Answers.Length > 0) != 1)))
             throw new ReviewConflict("Cover each printed practice number with one question.");
+        if (b.ConfirmPractice && (paper == null || paper.Disputed.Count > 0 ||
+            questions.Any(q => q.ContextMissing == true || q.Answers.Any(a => a.Judgement == "unclear")) ||
+            Unreferenced(questions, images).Length > 0))
+            return Results.UnprocessableEntity(new { code = "PRACTICE_NOT_READY",
+                message = "Save without confirmPractice until every item and page is accounted for and disputes are resolved." });
         var next = new List<Preview>();
         for (var i = 0; i < pages.Length; i++)
         {
@@ -163,10 +220,12 @@ public sealed partial class HomeworkReview
             var answers = rows.Where(r => r.a.Position != null).Select(r => r.render.Value).ToArray();
             var unlocated = rows.Where(r => r.a.Position == null).Select(r => r.render.Value).ToArray();
             var local = new MarkingPage(questions.Where(q => q.Regions[0].SourceId == pages[i]).ToArray(),
-                i == 0 ? [.. receipts, new(b.RequestId, digest, changed)] : [], i == 0 ? comment : null);
+                i == 0 ? [.. receipts, new(b.RequestId, digest, changed, checkCrops)] : [], i == 0 ? comment : null);
             var saved = source.Document == null ? null : Stored(new Exercita.Domain.Models.HomeworkAnnotationModel
             { DocumentJson = source.Document }, i + 1);
-            if (revision && saved != null && unlocated.Length == 0 && Fingerprint(prior[i]!) == Fingerprint(local) &&
+            if (revision && saved != null && unlocated.Length == 0 &&
+                rows.All(r => old.Any(o => o.Id == r.q.Id && o.ContextMissing == r.q.ContextMissing)) &&
+                Fingerprint(prior[i]!) == Fingerprint(local) &&
                 Fingerprint(saved.Answers) == Fingerprint(answers))
             {
                 next.Add(saved);
@@ -179,6 +238,15 @@ public sealed partial class HomeworkReview
             var hash = Convert.ToHexString(SHA256.HashData(image));
             var size = await RenderAsync(new { action = "homework-review", image, measure = true }, ct);
             var page = new Page(i + 1, hash, size.Width, size.Height, []);
+            foreach (var answer in answers.Where(a => a.Anchor != null))
+            {
+                try { Resolve(answer, (double)size.Height / size.Width); }
+                catch (ReviewConflict ex)
+                {
+                    issues.Add(new("INVALID_INSERTION", rows.Single(r => r.a.Ref == answer.Ref).q.Id, answer.Ref, "anchor", ex.Message));
+                }
+            }
+            if (issues.Count > 0) continue;
             Preview preview = null!;
             await PreviewAsync(snapshot, i + 1, image, hash, page, b with
             {
@@ -188,7 +256,8 @@ public sealed partial class HomeworkReview
             var json = JsonNode.Parse(preview.Document)!.AsObject();
             json["marking"] = JsonSerializer.SerializeToNode(local, MarkingJson);
             json["reviewMeta"]!["origin"] = "marking";
-            var status = preview.Unclear.Length == 0 && unlocated.Length == 0 ? "checked" : "pending";
+            var status = preview.Unclear.Length == 0 && unlocated.Length == 0 &&
+                !rows.Any(r => r.q.ContextMissing == true) ? "checked" : "pending";
             json["reviewMeta"]!["coverage"] = new JsonObject { ["status"] = status, ["gaps"] = new JsonArray() };
             foreach (var node in json["reviewEvidence"]!.AsArray().OfType<JsonObject>())
             {
@@ -204,6 +273,7 @@ public sealed partial class HomeworkReview
                 Unclear = [.. preview.Unclear, .. unlocated.Select(a => a.Ref)]
             });
         }
+        if (issues.Count > 0) return Results.UnprocessableEntity(new { code = "MARKING_VALIDATION_FAILED", errors = issues });
         var validation = new Validation([], comment, grade, revision ? "revision" : "initial",
             next.Where(p => !p.Keep).Select(p => p.Position).ToArray(), b.DeferGrade);
         await save(next.ToArray(), validation);
@@ -213,6 +283,12 @@ public sealed partial class HomeworkReview
         var remaining = await SyncAsync(scope, latest, changed, ct);
         return Results.Json(new { b.Id, b.RequestId, verified = true, replayed = false, latest.Snapshot, latest.Result, pendingSync = remaining });
     }
+
+    private static string CropDigest(Question q) => Fingerprint(new
+    {
+        q.Regions,
+        answers = q.Answers.Select(a => new { a.Position, a.EvidenceRegions })
+    });
 
     private static string SemanticDigest(Question q) => Fingerprint(new
     {

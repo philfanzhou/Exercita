@@ -41,16 +41,18 @@ function inkMap(canvas, H) {
   }
 }
 
-function regions(answers, H) {
+function regions(answers, H, warnings) {
   const refs = new Set()
   const box = a => ({ x: a.x * W, y: a.y * H, w: a.width * W, h: a.height * H })
   const rows = answers.flatMap(a => {
     const b = box(a)
     // Mirror the prepared response rule, including tall tables in landscape crops.
     const tallCrop = a.height > .45 && (a.width > .45 || a.height > .85 || b.h > .45 * W)
-    if (!a.ref.trim() || refs.has(a.ref) || !fits(b, H) || b.w < 3 || b.h < .003 * H ||
-        b.w > W + 1e-6 || tallCrop) throw Error('Use unique refs and tight, in-bounds answer boxes.')
+    if (!a.ref.trim() || refs.has(a.ref) || !fits(b, H) || b.w <= 0 || b.h <= 0 ||
+        (!warnings && (b.w < 3 || b.h < .003 * H || tallCrop))) throw Error('Use unique refs and tight, in-bounds answer boxes.')
     refs.add(a.ref)
+    if (warnings && (b.w < 3 || b.h < .003 * H || tallCrop))
+      warnings.push({ code: 'UNUSUAL_EXTENT', answerRef: a.ref })
     const locations = a.resolvedTargets || (a.target ? [a.target] : [])
     if (!locations.length) return [{ a, t: b }]
     return locations.map((location, index) => {
@@ -86,8 +88,12 @@ function regions(answers, H) {
       const dy = Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y)
       if ((dx > Math.min(4, Math.min(a.w, b.w) * .12) &&
            dy > Math.min(4, Math.min(a.h, b.h) * .12)) ||
-          item.ring || row.ring)
-        throw Error('Separate overlapping answer boxes: ' + item.a.ref + ', ' + row.a.ref + '.')
+          item.ring || row.ring) {
+        if (!warnings) throw Error('Separate overlapping answer boxes: ' + item.a.ref + ', ' + row.a.ref + '.')
+        if (rows.indexOf(item) < rows.indexOf(row) && warnings.length < 300)
+          warnings.push({ code: 'OVERLAP', answerRef: item.a.ref, conflictingRef: row.a.ref,
+            intersection: { x: Math.max(a.x, b.x) / W, y: Math.max(a.y, b.y) / H, width: dx / W, height: dy / H } })
+      }
       item.sharedEdge = true
     }
   }
@@ -258,17 +264,58 @@ function label(item, ctx, occupied, H, ink, crosses) {
   return best
 }
 
-function layout(canvas, answers, preferred, fixed = new Set(), blocks = []) {
+// Native marking can persist the logical response even if no safe symbol
+// fits. Keep the old preview contract strict and preserve frozen batches.
+function bestEffort(active, blocks, H, ctx, ink, warnings) {
+  const occupied = [...blocks]
+  const placed = []
+  const errors = active.filter(row => row.a.judgement !== 'correct')
+  for (const row of [...errors, ...active.filter(row => row.a.judgement === 'correct')]) {
+    const clear = b => occupied.every(other => !overlaps(b, other))
+    let symbol = row.options.find(o => clear(o.rect))
+    if (!symbol) {
+      const t = row.t
+      const x = midX(t), y = midY(t)
+      const centers = row.a.judgement === 'missing' ? [[x, y]]
+        : row.insertion ? [[x, t.y - 6], [x, bottom(t) + 6]]
+          : [[right(t) + 6, y], [t.x - 6, y], [x, y], [right(t) - 5, y], [t.x + 5, y]]
+      const candidates = centers.map(([cx, cy]) => square(cx, cy, 4)).filter(b => fits(b, H))
+      const rect = candidates.find(clear)
+      if (rect) symbol = { rect, density: ink(rect) }
+    }
+    if (!symbol) {
+      warnings.push({ code: 'MARK_OMITTED', answerRef: row.a.ref })
+      continue
+    }
+    row.symbol = symbol
+    row.relaxed = true
+    warnings.push({ code: 'RELAXED_LAYOUT', answerRef: row.a.ref })
+    occupied.push(symbol.rect)
+    placed.push(row)
+  }
+  const crosses = placed.filter(row => row.a.judgement !== 'correct')
+  for (const row of crosses) {
+    row.note = label(row, ctx, [...occupied, ...(row.rings || [])], H, ink, crosses)
+    if (row.note) occupied.push(row.note.rect)
+    else warnings.push({ code: 'NOTE_OMITTED', answerRef: row.a.ref })
+  }
+  return { active: placed, H }
+}
+
+function layout(canvas, answers, preferred, fixed = new Set(), blocks = [], warnings) {
   const H = canvas.height * W / canvas.width
   const ctx = canvas.getContext('2d')
-  const rows = regions(answers, H)
+  const rows = regions(answers, H, warnings)
   const ink = inkMap(canvas, H)
   const active = rows.filter(row => !row.index && !fixed.has(row.a.ref) && row.a.judgement !== 'unclear')
   const checks = active.filter(row => row.a.judgement === 'correct')
   const errors = active.filter(row => row.a.judgement !== 'correct')
   const occupied = [...blocks]
-  if (active.some(row => (row.rings || []).some(ring => blocks.some(b => overlaps(ring, b)))))
-    throw Error('A changed circle overlaps frozen marks. Adjust the target or explicitly replace this page.')
+  if (active.some(row => (row.rings || []).some(ring => blocks.some(b => overlaps(ring, b))))) {
+    if (!warnings) throw Error('A changed circle overlaps frozen marks. Adjust the target or explicitly replace this page.')
+    for (const row of active.filter(r => r.rings?.some(t => blocks.some(b => overlaps(t, b)))))
+      warnings.push({ code: 'FROZEN_OVERLAP', answerRef: row.a.ref })
+  }
   for (const row of active) {
     row.options = alternatives(row, rows, H, ink)
     const old = preferred.find(p => p.ref === row.a.ref)
@@ -278,41 +325,50 @@ function layout(canvas, answers, preferred, fixed = new Set(), blocks = []) {
       row.options.sort((a, b) => Number(same(b)) - Number(same(a)))
     }
   }
-  reserve(active, occupied)
-  const anchors = blocks.length + errors.length
-  const backup = occupied.splice(anchors)
-  const saved = checks.map(row => row.symbol)
-  occupied.push(...rows.filter(row => row.a.judgement !== 'correct').map(row => row.ring || row.t))
-  // Labels outrank checks. If moving checks cannot work, retry with their
-  // original slots protected. Neither pass can displace a cross.
-  const order = [...errors].sort((a, b) =>
-    Number(b.a.hintX != null) - Number(a.a.hintX != null) || b.a.hint.length - a.a.hint.length)
-  function notes(blocks) {
-    for (const row of order) row.note = null
-    const failures = []
-    for (const row of order) {
-      row.note = label(row, ctx, blocks, H, ink, errors)
-      if (row.note) blocks.push(row.note.rect)
-      else failures.push(row.a.ref)
+  try {
+    return arrangePage()
+  } catch (error) {
+    if (!warnings || !/^No (safe mark|room for hints)/.test(error.message)) throw error
+    return bestEffort(active, blocks, H, ctx, ink, warnings)
+  }
+
+  function arrangePage() {
+    reserve(active, occupied)
+    const anchors = blocks.length + errors.length
+    const backup = occupied.splice(anchors)
+    const saved = checks.map(row => row.symbol)
+    occupied.push(...rows.filter(row => row.a.judgement !== 'correct').map(row => row.ring || row.t))
+    // Labels outrank checks. If moving checks cannot work, retry with their
+    // original slots protected. Neither pass can displace a cross.
+    const order = [...errors].sort((a, b) =>
+      Number(b.a.hintX != null) - Number(a.a.hintX != null) || b.a.hint.length - a.a.hint.length)
+    function notes(blocks) {
+      for (const row of order) row.note = null
+      const failures = []
+      for (const row of order) {
+        row.note = label(row, ctx, blocks, H, ink, errors)
+        if (row.note) blocks.push(row.note.rect)
+        else failures.push(row.a.ref)
+      }
+      if (failures.length) throw Error('No room for hints near ' + failures.join(', ') + '. Shorten these hints.')
     }
-    if (failures.length) throw Error('No room for hints near ' + failures.join(', ') + '. Shorten these hints.')
-  }
-  const guards = rows.flatMap(r => [r.guard, r.anchor]).filter(Boolean)
-  function arrange(base) {
-    const blocks = [...base, ...guards]
-    try { notes(blocks) } catch (error) {
-      if (!guards.length || !error.message.startsWith('No room')) throw error
-      notes(base)
-      return base
+    const guards = rows.flatMap(r => [r.guard, r.anchor]).filter(Boolean)
+    function arrange(base) {
+      const blocks = [...base, ...guards]
+      try { notes(blocks) } catch (error) {
+        if (!guards.length || !error.message.startsWith('No room')) throw error
+        notes(base)
+        return base
+      }
+      return blocks
     }
-    return blocks
+    const arranged = arrange([...occupied])
+    try { reserve(checks, arranged) } catch {
+      checks.forEach((row, i) => { row.symbol = saved[i] })
+      arrange([...occupied, ...backup])
+    }
+    return { active, H }
   }
-  const arranged = arrange([...occupied])
-  try { reserve(checks, arranged) } catch {
-    checks.forEach((row, i) => { row.symbol = saved[i] })
-    arrange([...occupied, ...backup])
-  }
-  return { active, H }
 }
 
 module.exports = { layout }

@@ -24,7 +24,7 @@ public sealed partial class HomeworkReview
 
     public sealed record Composition(int[][] Rows);
     public sealed record Problem(string Code, Guid? QuestionId, string? AnswerRef, string Field, string Message);
-    private sealed record Receipt(Guid RequestId, string Digest, Guid[] Changed);
+    private sealed record Receipt(Guid RequestId, string Digest, Guid[] Changed, Guid[]? CheckCrops = null);
     private sealed record MarkingPage(Question[] Questions, Receipt[] Receipts, string? Comment);
     private static readonly JsonSerializerOptions MarkingJson = new(JsonSerializerDefaults.Web)
     { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -34,6 +34,7 @@ public sealed partial class HomeworkReview
         var issues = new List<Problem>();
         if (questions is not { Length: > 0 and <= 1000 } || questions.Any(q => q == null))
             return [new("INVALID_QUESTIONS", null, null, "questions", "Supply the complete question structure.")];
+        var counts = new Dictionary<Guid, int>();
         var ids = new HashSet<Guid>();
         var evidence = new HashSet<Guid>();
         var refs = new HashSet<string>(StringComparer.Ordinal);
@@ -66,6 +67,15 @@ public sealed partial class HomeworkReview
                 if ((a.Position != null || a.Judgement != "unclear") && !Valid(a.Position) ||
                     a.EvidenceRegions != null && !a.EvidenceRegions.All(Valid))
                     Error("INVALID_POSITION", "position", "Reference a valid original and normalized region.");
+                if (a.Position != null)
+                {
+                    var source = (a.Target ?? a.Targets?.FirstOrDefault() ?? a.Anchor ?? a.Position).SourceId;
+                    counts[source] = counts.GetValueOrDefault(source) + 1;
+                    if (counts[source] == 151)
+                        Error("PAGE_CAPACITY", "position", "At most 150 positioned responses per page.");
+                }
+                if (a.Reason != null && (string.IsNullOrWhiteSpace(a.Reason) || a.Reason.Any(char.IsControl)))
+                    Error("INVALID_REASON", "reason", "Use one line for a reason.");
                 if (a.StudentAnswer?.Length > 16000 || a.ReferenceAnswer?.Length > 16000 || a.Reason?.Length > 120 ||
                     a.Basis != null && (!Text(a.Basis.Kind, 60) || !Text(a.Basis.Rule, 2000)))
                     Error("INVALID_EVIDENCE", "basis", "Check text lengths and basis.");
@@ -117,13 +127,19 @@ public sealed partial class HomeworkReview
         var target = a.Target ?? a.Targets?.FirstOrDefault() ?? a.Anchor;
         var area = target == null ? a.Position ?? q.Regions[0] : Areas(a).First(r => r.SourceId == target.SourceId &&
             r.X0 <= target.X0 && r.Y0 <= target.Y0 && r.X1 >= target.X1 && r.Y1 >= target.Y1);
+        // A response can have several separately evidenced mistakes on the same working page.
+        // Keep the individual evidence boxes in the source model and span only the rendered targets.
+        if (a.Targets is { Length: > 1 } spots)
+            area = new(area.SourceId, Math.Min(area.X0, spots.Min(s => s.X0)), Math.Min(area.Y0, spots.Min(s => s.Y0)),
+                Math.Max(area.X1, spots.Max(s => s.X1)), Math.Max(area.Y1, spots.Max(s => s.Y1)));
         var box = area.Box;
         var reading = new Reading(a.Ref, q.Number ?? q.Id.ToString(), "required", box, a.StudentAnswer,
             a.Judgement switch { "missing" => "blank_answer_line", "unclear" => "unreadable", _ => "answered" });
         return (area.SourceId, new Answer(a.Ref, a.Judgement, box.X, box.Y, box.Width, box.Height, a.Hint,
             Target: a.Target?.Box, Targets: a.Targets?.Select(t => new Spot(t.Box)).ToArray(),
             Anchor: a.Anchor?.Box, Relation: a.Relation, Basis: a.Basis,
-            Correction: a.Judgement is "correct" or "unclear" ? null : a.ReferenceAnswer is { Length: <= 120 and > 0 } ? a.ReferenceAnswer : null,
+            Correction: a.Judgement is "correct" or "unclear" ? null : a.ReferenceAnswer is { Length: <= 120 and > 0 } &&
+                !string.IsNullOrWhiteSpace(a.ReferenceAnswer) && !a.ReferenceAnswer.Any(char.IsControl) ? a.ReferenceAnswer : null,
             Reason: a.Judgement == "unclear" ? null : a.Reason)
         { Evidence = new(new(a.EvidenceId.ToString("N"), reading, [], []), []) });
     }

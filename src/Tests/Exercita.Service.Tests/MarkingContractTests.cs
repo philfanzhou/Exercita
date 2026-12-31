@@ -8,6 +8,18 @@ public sealed class MarkingContractTests
     private readonly Area work = new(Guid.NewGuid(), .3, .4, .7, .8);
 
     [Fact]
+    public void CapacityAndMalformedEvidenceAreReportedTogether()
+    {
+        var answers = Enumerable.Range(1,151).Select(i =>
+            new Response(Guid.NewGuid(), i.ToString(), "correct", stem)).ToArray();
+        answers[0] = answers[0] with { Judgement = "wrong", Reason = "two\nlines", Targets = [null!] };
+        var issues = ValidateMarking([new(Guid.NewGuid(),false,[stem],answers)],[stem.SourceId],[3]);
+        Assert.Contains(issues, p => p.Code == "PAGE_CAPACITY" && p.AnswerRef == "151");
+        Assert.Contains(issues, p => p.Code == "INVALID_REASON");
+        Assert.Contains(issues, p => p.Code == "INVALID_TARGET");
+    }
+
+    [Fact]
     public void SeparateWorkPageMustBeAuthorizedAndBoundToTheAnswer()
     {
         var answer = new Response(Guid.NewGuid(), "1", "wrong", stem, Reason: "Sign", Hint: "Check the sign.",

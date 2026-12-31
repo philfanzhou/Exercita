@@ -67,10 +67,10 @@ function replay(canvas, marks) {
   return blocks
 }
 
-function annotate(canvas, answers, placements = [], preferred = [], frozen = []) {
+function annotate(canvas, answers, placements = [], preferred = [], frozen = [], warnings) {
   const marks = frozen.flatMap(f => f.marks)
   const blocks = replay(canvas, marks)
-  const { active, H } = layout(canvas, answers, preferred, new Set(frozen.map(f => f.evidence.ref)), blocks)
+  const { active, H } = layout(canvas, answers, preferred, new Set(frozen.map(f => f.evidence.ref)), blocks, warnings)
   const ctx = canvas.getContext('2d')
   for (const { evidence: e, marks: [m] } of frozen) {
     const [a, b] = m.points || []
@@ -85,13 +85,15 @@ function annotate(canvas, answers, placements = [], preferred = [], frozen = [])
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineCap = ctx.lineJoin = 'round'
   ctx.textBaseline = 'top'
-  for (const { a, symbol, note, ring, rings, insertion, sharedEdge } of active) {
+  for (const { a, symbol, note, ring, rings, insertion, sharedEdge, relaxed } of active) {
     const { rect } = symbol
     const r = rect.w / 2
     const x = rect.x + r, y = rect.y + r
     const batchId = randomUUID()
     const base = { batchId, color, width: r * .255 / 1000, createdAt }
     const flags = sharedEdge ? ['sharedEdge'] : []
+    if (relaxed) flags.push('relaxedLayout')
+    if (!note && a.judgement !== 'correct') flags.push('noteOmitted')
     if (symbol.density > .105) flags.push('nearInk')
     if (ring) flags.push('circle')
     if (insertion) flags.push('insertion')
@@ -111,7 +113,7 @@ function annotate(canvas, answers, placements = [], preferred = [], frozen = [])
       marks.push({ ...base, id: randomUUID(), type: 'pen', points: pts.map(([x, y]) => ({ x: x / 1000, y: y / H })) })
       line(pts)
     }
-    if (!note) {
+    if (a.judgement === 'correct') {
       const s = 1.55 * r
       marks.push({ ...base, id: randomUUID(), type: 'check', x: x / 1000, y: y / H, size: s / 1000 })
       line([[x - .45 * s, y], [x - .1 * s, y + .38 * s], [x + .55 * s, y - .45 * s]])
@@ -133,6 +135,7 @@ function annotate(canvas, answers, placements = [], preferred = [], frozen = [])
       pen([...points, points[0]])
       base.width = width
     }
+    if (!note) continue
     const { size, text, rect: b } = note
     ctx.font = '600 ' + size + 'px sans-serif'
     marks.push({ ...base, id: randomUUID(), type: 'text', text, fontSize: size / 1000, x: b.x / 1000, y: b.y / H })
@@ -188,7 +191,9 @@ async function render(input) {
   const answers = input.example ? example : input.answers
   const placements = []
   if (input.preserved?.length) replay(canvas, input.preserved)
-  const document = annotate(canvas, answers, placements, input.preferred, input.frozen)
+  const warnings = input.nativeMarking ? [] : undefined
+  const document = annotate(canvas, answers, placements, input.preferred, input.frozen, warnings)
+  if (warnings) return { document, images: [], placements, warnings, aspect: canvas.height / canvas.width }
   // Explicit audit details always compare the untouched source with the current preview.
   // The default revision view still compares the previous overlay with the new one.
   if (input.before && !input.detailRefs) {

@@ -37,7 +37,9 @@ public sealed partial class HomeworkReview
         string? reason = null;
         if (doc.TryGetProperty("reviewMeta", out var meta))
         {
-            partial = meta.GetProperty("evidenceState").GetString() != "complete";
+            partial = meta.GetProperty("evidenceState").GetString() != "complete" ||
+                meta.TryGetProperty("layoutWarnings", out var warnings) &&
+                warnings.EnumerateArray().Any(w => w.GetProperty("code").GetString() is "MARK_OMITTED" or "NOTE_OMITTED");
             source = meta.GetProperty("sourceHash").GetString()!;
             reason = meta.GetProperty("noAnswersReason").GetString();
         }
@@ -45,6 +47,7 @@ public sealed partial class HomeworkReview
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var ids = evidence.Where(a => a.GetProperty("judgement").GetString() != "unclear")
+            .Where(a => a.GetProperty("batchId").ValueKind == JsonValueKind.String)
             .Select(a => a.GetProperty("batchId").GetGuid()).ToHashSet();
         var complete = !partial && evidence.Length > 0 && !groups.Contains(Guid.Empty) && ids.Count == answers.Length - unclear.Length &&
             ids.SetEquals(groups.Select(g => g.Key)) && evidence.All(a => a.TryGetProperty("resolvedTargets", out _));

@@ -14,8 +14,8 @@ public static class PortalAccess
 
     public static string? Required(string operation) => operation switch
     {
-        "marking-context" or "marking-page" => "marking.read",
-        "marking-submit" => "marking.write",
+        "marking-list" or "marking-context" or "marking-page" => "marking.read",
+        "marking-submit" or "marking-reconcile" => "marking.write",
         "marking-pending" => "mistake.pending.read",
         "marking-collect" => "mistake.collect",
         "marking-recrop" => "mistake.recrop",

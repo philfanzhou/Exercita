@@ -24,7 +24,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         string[]? DetailRefs = null, bool AllCrosses = false, PageAudit[]? Audits = null,
         Guid RequestId = default, Question[]? Questions = null, Guid MarkingQuestionId = default,
         Area[]? CropRegions = null, Composition? Composition = null, bool IncludeIncomplete = false,
-        Guid SourceId = default)
+        Guid SourceId = default, bool ConfirmPractice = false)
     {
         [System.Text.Json.Serialization.JsonIgnore]
         public Inventory? Coverage { get; internal init; }
@@ -51,7 +51,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     private sealed record Validation(Guid[] Tokens, string Comment, decimal? Grade, string Mode, int[] Positions,
         bool Deferred = false, PageAudit[]? Audits = null);
     private sealed record Rendered(string? Error, JsonElement Document, string[] Images, Answer[]? Example, Placement[] Placements, double Aspect,
-        int Width, int Height, Signal[]? Signals = null, Target[]? RedInk = null);
+        int Width, int Height, Signal[]? Signals = null, Target[]? RedInk = null, LayoutWarning[]? Warnings = null);
+    private sealed record LayoutWarning(string Code, string AnswerRef, string? ConflictingRef = null, Target? Intersection = null);
     private const string Skill = "ruoyu-review/2.2.0";
 
     private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
@@ -67,6 +68,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
     public async Task<IResult> ExecuteAsync(Scope scope, string operation, CancellationToken ct)
     {
         var input = scope.Body;
+        if (input.ConfirmPractice && (operation != "marking-submit" || input.Kind != "repractice" || input.Work != null))
+            throw new ReviewConflict("Direct practice confirmation requires a native practice submission without a work ticket.");
         if (operation != "validate" && input.Audits != null ||
             operation != "preview" && (input.DetailRefs != null || input.AllCrosses))
             throw new ReviewConflict("Use detail selection only at preview and audits only at validation.");
@@ -76,6 +79,16 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         {
             if (input.Kind is not ("homework" or "repractice" or "exam" or "worksheet"))
                 throw new ReviewConflict("Select a native marking source.");
+            if (operation == "marking-list")
+            {
+                if (input.SubmittedOn != null && input.Kind != "homework")
+                    throw new ReviewConflict("Only homework supports a submission date filter.");
+                var result = await ExecuteAsync(scope with { Body = new(Kind: input.Kind, Offset: input.Offset,
+                    Subject: input.Subject, PendingOnly: input.PendingOnly, SubmittedOn: input.SubmittedOn) }, "list", ct);
+                if (result is not IValueHttpResult reply) return result;
+                var data = JsonSerializer.SerializeToElement(reply.Value, JsonSerializerOptions.Web).GetProperty("data");
+                return Results.Json(new { items = data.GetProperty("candidates"), next = data.GetProperty("next") });
+            }
             if (operation == "marking-pending") return await PendingAsync(scope, ct);
         }
         if (operation == "tasks" && input.Kind is "homework" or "repractice")

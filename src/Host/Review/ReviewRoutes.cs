@@ -71,7 +71,7 @@ public static class ReviewRoutes
         HomeworkReview.Question[]? Questions, string? Comment, decimal? GradeValue, string? Mode,
         bool DeferGrade, ReviewWork.Ticket? Work, int Offset, int? Subject, Guid SourceId,
         Guid MarkingQuestionId, HomeworkReview.Area[]? Regions, HomeworkReview.Composition? Composition,
-        bool IncludeIncomplete);
+        bool IncludeIncomplete, bool PendingOnly, DateOnly? SubmittedOn, bool ConfirmPractice);
     private sealed record MarkingScope(Guid Actor, Guid Student, Guid Grant, int[] Subjects, bool Write, MarkingRequest Body)
     {
         public HomeworkReview.Scope ToScope() => new(Actor, Student, Grant, Subjects, Write,
@@ -79,7 +79,8 @@ public static class ReviewRoutes
                 Questions: Body.Questions, Comment: Body.Comment, GradeValue: Body.GradeValue, Mode: Body.Mode,
                 DeferGrade: Body.DeferGrade, Work: Body.Work, Offset: Body.Offset, Subject: Body.Subject, SourceId: Body.SourceId,
                 MarkingQuestionId: Body.MarkingQuestionId, CropRegions: Body.Regions, Composition: Body.Composition,
-                IncludeIncomplete: Body.IncludeIncomplete));
+                ConfirmPractice: Body.ConfirmPractice, PendingOnly: Body.PendingOnly,
+                SubmittedOn: Body.SubmittedOn, IncludeIncomplete: Body.IncludeIncomplete));
     }
 
     public static void MapHomeworkReview(this WebApplication app)
@@ -111,7 +112,7 @@ public static class ReviewRoutes
                 }
                 if (scope?.Body == null || scope.Student == Guid.Empty || scope.Actor == Guid.Empty ||
                     scope.Grant == Guid.Empty || scope.Subjects is not { Length: > 0 and <= 9 } ||
-                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation is "submit" or "marking-submit" or "marking-collect" or "marking-recrop" || ReviewWork.ReviewQueueStore.Mutating(operation)))
+                    scope.Subjects.Any(s => s is < 1 or > 9) || scope.Write != (operation is "submit" or "marking-submit" or "marking-collect" or "marking-recrop" or "marking-reconcile" || ReviewWork.ReviewQueueStore.Mutating(operation)))
                     return Results.StatusCode(403);
                 return await service.ExecuteAsync(scope, operation, ct);
             }

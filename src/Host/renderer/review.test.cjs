@@ -332,3 +332,31 @@ test('a tall table fits a short landscape crop without permitting oversized regi
   assert.throws(() => plan([{ ...table, y: 0, height: .95 }], sheet(2000, 600)), /in-bounds/)
   assert.throws(() => plan([{ ...table, x: 0, width: .7 }], sheet(1950, 1234)), /in-bounds/)
 })
+
+test('native marking keeps overlapping responses and reports their intersection', async () => {
+  const image = require('@napi-rs/canvas').createCanvas(900, 1200).toBuffer('image/jpeg').toString('base64')
+  const answers = ['a', 'b'].map(ref => ({ ref, judgement: 'correct', x: .3, y: .4, width: .11, height: .05 }))
+  await assert.rejects(render({ image, answers }), /overlapping/)
+  const page = await render({ image, answers, nativeMarking: true })
+  assert.equal(page.document.marks.length, 2)
+  assert.equal(page.warnings[0].code, 'OVERLAP')
+  assert.ok(Math.abs(page.warnings[0].intersection.width - .11) < 1e-6)
+  assert.deepEqual(page.images, [])
+})
+
+test('coincident blank targets never move a cross or turn it into a check', async () => {
+  const image = require('@napi-rs/canvas').createCanvas(900, 1200).toBuffer('image/jpeg').toString('base64')
+  const answers = ['a', 'b'].map(ref => ({ ref, judgement: 'missing', hint: 'Fill this', x: .3, y: .4, width: .11, height: .05 }))
+  const page = await render({ image, answers, nativeMarking: true })
+  assert.equal(page.warnings.filter(w => w.code === 'MARK_OMITTED').length, 1)
+  assert.equal(page.placements.length, 1)
+  assert.ok(page.document.marks.every(m => m.type !== 'check'))
+})
+
+test('a thin strip keeps the cross even when its correction cannot be drawn', async () => {
+  const image = require('@napi-rs/canvas').createCanvas(1000, 16).toBuffer('image/jpeg').toString('base64')
+  const answers = [{ ref: 'q', judgement: 'missing', hint: 'Write the unit', x: .3, y: .2, width: .11, height: .6 }]
+  const page = await render({ image, answers, nativeMarking: true })
+  assert.ok(page.warnings.some(w => w.code === 'NOTE_OMITTED' && w.answerRef === 'q'))
+  assert.deepEqual(page.document.marks.map(m => m.type), ['pen', 'pen'])
+})

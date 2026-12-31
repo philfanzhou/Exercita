@@ -187,12 +187,14 @@ public sealed class PhotoReviewTests
                 new PracticeProviders(photos, new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?> { ["Repractice:StudentUrl"] = "http://photos.invalid",
                         ["Repractice:StudentKey"] = "test" }).Build(), renderer));
-            var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation == "marking-submit", input),
+            var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation is "marking-submit" or "marking-reconcile", input),
                 operation, default);
             return result is IValueHttpResult response
                 ? JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web) : default;
         }
         photos.Image = (await Run("context",new(id))).GetProperty("images")[0].GetBytesFromBase64();
+        var listed = await Run("marking-list", new(PendingOnly:true));
+        Assert.Contains(listed.GetProperty("items").EnumerateArray(), row => row.GetProperty("id").GetGuid() == id);
         var view = await Run("marking-context", new(id));
         var first = view.GetProperty("pages")[0].GetProperty("sourceId").GetGuid();
         var second = view.GetProperty("pages")[1].GetProperty("sourceId").GetGuid();
@@ -205,7 +207,7 @@ public sealed class PhotoReviewTests
         var uncertain = new Response(Guid.NewGuid(),"3-3","unclear",null,Reason:"Blurred ink.");
         question = question with { Answers = [correct,wrong,uncertain] };
         var partial = new Question(Guid.NewGuid(),true,[stem],
-            [new(Guid.NewGuid(),"4-1","missing",new(first,.44,.65,.52,.78),Basis:new("other","Visible blank line."),Hint:"Finish the answer.")]);
+            [new(Guid.NewGuid(),"4-1","missing",correct.Position,Basis:new("other","Visible blank line."),Hint:"Finish the answer.")]);
         var input = new Input(id,Snapshot:view.GetProperty("snapshot").GetString(),
             Questions:[question,partial],RequestId:Guid.NewGuid());
         var invalid = await Run("marking-submit",input with { Questions = [question with
@@ -215,6 +217,12 @@ public sealed class PhotoReviewTests
         var result = await Run("marking-submit",input);
         Assert.True(result.GetProperty("verified").GetBoolean());
         var reloaded = await Run("marking-context",new(id));
+        var status = reloaded.GetProperty("result").GetProperty("status");
+        Assert.False(status.GetProperty("allKnownAnswersDecided").GetBoolean());
+        Assert.True(status.GetProperty("annotationsComplete").GetBoolean());
+        Assert.Equal(partial.Id, status.GetProperty("incompleteQuestions")[0].GetGuid());
+        Assert.Equal("3-3", status.GetProperty("unclearRefs")[0].GetString());
+        Assert.Equal("OVERLAP", status.GetProperty("layout")[0].GetProperty("warnings")[0].GetProperty("code").GetString());
         var stored = reloaded.GetProperty("result").GetProperty("questions")[0];
         Assert.Equal(3,stored.GetProperty("answers").GetArrayLength());
         Assert.Equal(second,stored.GetProperty("regions")[1].GetProperty("sourceId").GetGuid());
@@ -245,6 +253,9 @@ public sealed class PhotoReviewTests
         Assert.True(savedRevision.GetProperty("verified").GetBoolean());
         Assert.Equal(question.Id,Assert.Single(savedRevision.GetProperty("pendingSync").EnumerateArray()).GetGuid());
         photos.SyncUnavailable = false;
+        var reconcile = new Input(id, Snapshot:savedRevision.GetProperty("snapshot").GetString(), RequestId:revision.RequestId);
+        Assert.True((await Run("marking-reconcile", reconcile)).GetProperty("synchronized").GetBoolean());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-reconcile", reconcile with { Snapshot = input.Snapshot }));
         var replay = await Run("marking-submit",revision);
         Assert.True(replay.GetProperty("replayed").GetBoolean());
         Assert.Empty(replay.GetProperty("pendingSync").EnumerateArray());

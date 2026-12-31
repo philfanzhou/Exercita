@@ -60,12 +60,14 @@ public sealed partial class HomeworkReview
             a.Anchor, a.Relation, a.Targets, ResolvedTargets = geometry[a.Ref].Boxes, geometry[a.Ref].Expanded
         });
         var detailRefs = SelectDetails(input, answers);
-        var render = await RenderAsync(new { action = "homework-review", image, answers = rows, preserved, frozen, detailRefs,
+        var render = await RenderAsync(new { action = "homework-review", image, nativeMarking = capture != null, answers = rows, preserved, frozen, detailRefs,
             before = patch ? JsonNode.Parse(saved!.Document)!["marks"] : null }, ct);
         var checks = answers.Count(a => a.Judgement == "correct");
         var unclear = answers.Where(a => a.Judgement == "unclear").Select(a => a.Ref).ToArray();
         var crosses = answers.Length - checks - unclear.Length;
-        VerifyLayout(render, answers, geometry, aspect);
+        var warnings = capture == null ? [] : render.Warnings ?? Array.Empty<LayoutWarning>();
+        var omitted = warnings.Where(w => w.Code == "MARK_OMITTED").Select(w => w.AnswerRef).ToHashSet();
+        VerifyLayout(render, answers.Where(a => !omitted.Contains(a.Ref)).ToArray(), geometry, aspect);
         var document = JsonNode.Parse(render.Document.GetRawText())!.AsObject();
         foreach (var mark in preserved.Reverse()) document["marks"]!.AsArray().Insert(0, mark?.DeepClone());
         var batches = render.Placements.ToDictionary(p => p.Ref, p => (Guid?)p.BatchId);
@@ -81,6 +83,8 @@ public sealed partial class HomeworkReview
             schemaVersion = 1, skillVersion = Skill.Split('/')[1], source = new { input.Kind, input.Id, position }, origin = "mcp", evidenceState = "complete",
             sourceHash = hash, sourceWidth = source.Width, sourceHeight = source.Height, input.NoAnswersReason
         }, JsonSerializerOptions.Web);
+        if (warnings.Length > 0)
+            document["reviewMeta"]!["layoutWarnings"] = JsonSerializer.SerializeToNode(warnings, JsonSerializerOptions.Web);
         if (input.Coverage != null)
             document["reviewMeta"]!["coverage"] = JsonSerializer.SerializeToNode(input.Coverage, JsonSerializerOptions.Web);
         if (input.Excluded is { Length: > 0 })

@@ -11,6 +11,8 @@ public sealed class PortalAccessTests
 {
     [Theory]
     [InlineData("repractice", "repractice.access")]
+    [InlineData("marking-list", "marking.read")]
+    [InlineData("marking-reconcile", "marking.write")]
     [InlineData("marking-context", "marking.read")]
     [InlineData("marking-page", "marking.read")]
     [InlineData("marking-pending", "mistake.pending.read")]

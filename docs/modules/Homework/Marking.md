@@ -8,9 +8,10 @@ PortalAccess:Callers is an optional static array. Configure distinct AppId, KeyH
 
 | Permission | Operations |
 |---|---|
-| marking.read | marking-context, marking-page |
-| marking.write | marking-submit including revisions |
-| mistake.pending.read | marking-pending |
+| marking.read | marking-list, marking-context, marking-page |
+| marking.write | marking-submit including revisions, marking-reconcile |
+| mistake.pending.read | marking-reconcile | Current snapshot, optional original submission requestId | checkedQuestionIds, pendingSync, synchronized and current revision |
+| marking-pending |
 | mistake.collect | marking-collect |
 | mistake.recrop | marking-recrop |
 
@@ -20,7 +21,7 @@ For the outbound named material-review client, first provision an independent ad
 
 ## Request envelope
 
-Use the existing envelope with UUIDs for actor, student and grant. Supply one authorized kind per request. Valid kinds are `homework`, `repractice`, `exam` and `worksheet`. The existing `list` and task routes discover submissions. The new routes return plain JSON.
+Use the existing envelope with UUIDs for actor, student and grant. Supply one authorized kind per request. Valid kinds are `homework`, `repractice`, `exam` and `worksheet`. Use `marking-list` for discovery without a task or lease. The new routes return plain JSON.
 
 ```json
 {
@@ -35,6 +36,7 @@ Use the existing envelope with UUIDs for actor, student and grant. Supply one au
 
 | Operation | Request body beyond kind and id | Response |
 | --- | --- | --- |
+| marking-list | Optional subject, offset, pendingOnly and homework-only submittedOn (UTC+8 date) | items and next offset, using existing source filters |
 | marking-context | None | Snapshot, student, subject, title, instructions, submission comments, grading scheme, ordered pages, authorized attachments, known practice items and current result or null |
 | marking-page | snapshot and sourceId from pages or an image attachment ID | Original base64 image, width, height and separate marks |
 | marking-submit | snapshot, requestId, questions, optional comment, gradeValue or deferGrade, optional existing work ticket | verified, replayed, requestId, latest snapshot and result, pendingSync |
@@ -42,7 +44,7 @@ Use the existing envelope with UUIDs for actor, student and grant. Supply one au
 | marking-collect | snapshot, requestId, markingQuestionId, regions and optional composition | verified, replayed, requestId, markingQuestionId, itemId, primary image metadata and authorized image reference |
 | marking-recrop | Same as marking-collect, for a previously collected item | Same receipt with the existing itemId |
 
-Set write to true only for submit, collect and recrop. Request IDs are UUIDs scoped to a source operation. Retry a lost submission with the same payload and ID. Supply the existing work ticket when processing a lease. For revision specify mode `revision` and the complete replacement for each affected question. Keep the stable question UUID, response evidenceId UUID and unique ref. Omitted questions remain intact. The service checks the current snapshot and saves all changed pages in one native transaction. After a successful revision a nonempty pendingSync lists questions requiring downstream retry. Replay the same request to retry synchronization using the current committed results.
+Set write to true only for submit, reconcile, collect and recrop. Request IDs are UUIDs scoped to a source operation. Retry a lost submission with the same payload and ID. Supply the existing work ticket when processing a lease. For revision specify mode `revision` and the complete replacement for each affected question. Keep the stable question UUID, response evidenceId UUID and unique ref. Omitted questions remain intact. The service checks the current snapshot and saves all changed pages in one native transaction. After a successful revision a nonempty pendingSync lists questions requiring downstream retry. Replay the same request to retry synchronization using the current committed results.
 
 ## Question and response contract
 
@@ -59,6 +61,15 @@ Each answer supplies evidenceId, ref, judgement and position. Optional fields in
 | unclear | Explain uncertainty in reason. No visible mark or hint. May omit position |
 
 A missing photo never proves a blank. Unknown text stays absent. Do not provide a numeric grade for uncertain work. Exam marks do not change school scores. Returned practice must cover each printed item and never enters collection. HTTP 422 errors identify questionId, answerRef, field, code and message. HTTP 409 calls for reloading the source. No model settings, page previews or audit assertions are part of this contract.
+
+## Direct operation and recovery
+
+1. Discover submissions, fetch context and read all relevant original pages using one snapshot. Follow attachment IDs from context. A question may span pages. Include its ordered regions once, with the principal submitted region first. Each response keeps its own position. An error on a separate working page belongs in evidenceRegions and must have a bound target. Several targets may use separate evidence boxes on the same working page.
+2. Submit once with a new requestId. A clipped source may have a surviving region, contextMissing=true and an unclear response with a reason and no position. Never invent a blank, crop or score. On ungraded numeric homework send deferGrade=true until all questions are resolved. On practice include one question per printed number. To confirm practice directly set confirmPractice=true on marking-submit without a work ticket, only after checking every page, every item and any dispute. This records the actor and uses the existing domain confirmation. Omit the flag to save for later. An early confirmation returns PRACTICE_NOT_READY and can be resubmitted without the flag.
+3. Read result.status on submit or context. verified means the source was saved and read back. allKnownAnswersDecided covers only submitted answers and context flags. Inspect unclearRefs, incompleteQuestions and unreferencedPages separately. A reference does not prove visual coverage. practiceState shows whether a practice result is effective. Retrieve page.annotation to inspect the actual editable strokes.
+4. Inspect status.layout by sourceId and position. OVERLAP includes both refs and a normalized intersection. UNUSUAL_EXTENT, FROZEN_OVERLAP and RELAXED_LAYOUT flag presentation risks. If a mark or note cannot fit, MARK_OMITTED or NOTE_OMITTED sets annotationsComplete=false. The original judgement and hint survive. Correct answers receive checks only. A missing annotation cannot turn into a correct answer. Existing preview clients keep strict layout. Invalid evidence, off-page insertion, authorization, stale snapshots, image integrity and document limits still block invalid writes.
+5. To fix a response use mode=revision and the latest snapshot. Return only affected whole questions with stable identities. The page containing receipts may be updated even when its marks are unchanged. After a semantic edit check pendingSync. If needed call marking-reconcile with kind, id, latest snapshot and the original requestId. Without a requestId this rechecks the union of historical semantic changes for this source. The sync uses current values and per-revision idempotency keys. status.syncCandidates lists possible repair targets, not an outbox or failure count. A successful retry does not create a new source revision. Re-practice never creates a new mistake.
+6. Collect eligible whole questions. If the latest revision changed question or work regions on a previously erroneous question, status.checkCrops suggests which existing crops to inspect. It is a revision hint, not a record of crop completion. Use marking-recrop for an existing item and marking-collect for a new one. Only submit the crop regions needed to display the question. No second judgement, model, polling process or manual review task is required.
 
 ## Collection
 

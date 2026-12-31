@@ -49,9 +49,16 @@ public sealed partial class HomeworkReview
                 Require(!circle && types is ["check"] && Near(X(marks[0]), p.X) && Near(Y(marks[0]), p.Y));
                 continue;
             }
-            Require(types.Length == 3 + targets.Length && types[^1] == "text" && types.Take(types.Length - 1).All(m => m == "pen"));
-            var text = marks[^1].GetProperty("text").GetString()?.Replace("\n", "");
-            Require(text == a.Hint!.Trim() || text == a.Ref + " " + a.Hint.Trim());
+            var noNote = p.Flags.Contains("noteOmitted") &&
+                render.Warnings?.Any(w => w.Code == "NOTE_OMITTED" && w.AnswerRef == p.Ref) == true;
+            var strokes = 2 + targets.Length;
+            Require(types.Length == strokes + (noNote ? 0 : 1) && types.Take(strokes).All(m => m == "pen"));
+            if (!noNote)
+            {
+                Require(types[^1] == "text");
+                var text = marks[^1].GetProperty("text").GetString()?.Replace("\n", "");
+                Require(text == a.Hint!.Trim() || text == a.Ref + " " + a.Hint.Trim());
+            }
             for (var i = 0; i < 2; i++)
             {
                 var points = marks[i].GetProperty("points");
