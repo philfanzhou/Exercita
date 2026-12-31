@@ -77,6 +77,10 @@ Only complete questions containing wrong, incomplete or missing qualify. Include
 
 ## Storage and tests
 
-Each existing page document keeps a server-managed marking member. Questions are stored once on the page of the first region. The first page also retains request receipts. reviewEvidence links marks to evidenceId and markingQuestionId. Manual editors cannot inject the marking member. Historical documents are not backfilled. The submission limit is 1152 KiB and individual annotations retain their native limits.
+Each existing page document keeps a server-managed marking member. Questions are stored once on the page of the first region. The first page also retains request receipts. reviewEvidence links marks to evidenceId and markingQuestionId. Manual editors cannot inject the marking member. Historical documents are never upgraded automatically. The submission limit is 1152 KiB and individual annotations retain their native limits.
 
 Run PhotoReviewTests with HOMEWORK_REFERENCE_TEST_CONNECTION set to a disposable PostgreSQL admin connection and PRACTICE_TEST_RENDERER pointing to the installed renderer directory. The test uses the actual renderer and PostgreSQL with controlled image and admission responses.
+
+## Explicit manual review upgrade
+
+An authorized direct caller can use marking-submit with mode `upgrade`, a fresh snapshot, a request ID and structured questions to add evidence to an unstructured review. Only version 1 manual pages with marks and no other fields, plus unannotated pages of that submission, are eligible. Reviewed homework may have no annotations. This operation preserves all manual marks in order and leaves the teacher, review time, comment, score and homework status untouched. It cannot carry a grade, summary, deferred grade or work ticket. Practice and already structured results are excluded. Ordinary initial submissions still reject previously reviewed work. Retry the identical request for a receipt, then use revision for further edits. Source recovery provenance survives revisions.

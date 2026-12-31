@@ -261,6 +261,46 @@ public sealed class PhotoReviewTests
         Assert.Empty(replay.GetProperty("pendingSync").EnumerateArray());
         photos.Admitted.Clear();
         Assert.Empty((await Run("marking-pending",new(id))).GetProperty("items").EnumerateArray());
+        // A teacher has already reviewed a separate submission outside structured marking.
+        var existing = Guid.NewGuid();
+        var teacher = Guid.NewGuid();
+        var oldMark = new { id = Guid.NewGuid(), batchId = Guid.NewGuid(), type = "text", color = "#dc2626",
+            width = 0, x = .1, y = .1, text = "Teacher", fontSize = .035, createdAt = "2026-01-02T00:00:00Z" };
+        var legacyPath = $"uploads/homework/{existing}/{student}/{Guid.NewGuid():N}.jpg";
+        await using (var db = database.Context())
+        {
+            db.Homeworks.Add(new HomeworkEntity { Id = existing, StudentId = student.ToString(), Status = 3,
+                Subject = 5, TeacherId = teacher, Title = "Reviewed", GradingType = "Percentage" });
+            db.HomeworkDetails.Add(new HomeworkDetailEntity { HomeworkId = existing, ImagePaths = [legacyPath],
+                GradeValue = 92, ReviewedBy = teacher, ReviewComments = "Teacher comment",
+                SubmittedAt = DateTimeOffset.UtcNow, ReviewedAt = DateTimeOffset.UtcNow });
+            db.HomeworkAnnotations.Add(new HomeworkAnnotationEntity { Id = Guid.NewGuid(), HomeworkId = existing,
+                EditToken = Guid.NewGuid(), UpdatedBy = teacher, SourceImagePath = legacyPath,
+                DocumentJson = JsonSerializer.Serialize(new { version = 1, marks = new[] { oldMark } }),
+                CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var manual = await Run("marking-context", new(existing));
+        var source = manual.GetProperty("pages")[0].GetProperty("sourceId").GetGuid();
+        var imported = new Input(existing, Snapshot: manual.GetProperty("snapshot").GetString(),
+            Questions: [question with { Regions = [stem with { SourceId = source }],
+                Answers = [correct with { Position = box with { SourceId = source } }] }], RequestId: Guid.NewGuid());
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported));
+        imported = imported with { Mode = "upgrade" };
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported with { GradeValue = 88 }));
+        Assert.True((await Run("marking-submit", imported)).GetProperty("verified").GetBoolean());
+        Assert.True((await Run("marking-submit", imported)).GetProperty("replayed").GetBoolean());
+        await using (var db = database.Context())
+        {
+            var kept = await db.HomeworkDetails.SingleAsync(d => d.HomeworkId == existing);
+            Assert.Equal(teacher, kept.ReviewedBy);
+            Assert.Equal(92, kept.GradeValue);
+            Assert.Equal("Teacher comment", kept.ReviewComments);
+            var annotation = await db.HomeworkAnnotations.SingleAsync(a => a.HomeworkId == existing);
+            using var doc = JsonDocument.Parse(annotation.DocumentJson);
+            Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(oldMark),
+                doc.RootElement.GetProperty("marks")[0]));
+        }
     }
 
     [ReviewFact]

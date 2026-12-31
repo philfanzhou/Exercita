@@ -160,10 +160,16 @@ public sealed partial class HomeworkReview
             return await CollectQuestionAsync(scope, view, Original, op == "marking-recrop", ct);
         if (op != "marking-submit") return Results.NotFound();
         var revision = b.Mode == "revision";
+        var upgrade = b.Mode == "upgrade";
+        var hasPrior = material.Pages.Any(p => p.EditToken != null) || homework?.Status == 3;
+        if (upgrade && (!hasPrior || prior.Any(p => p != null) || b.Work != null || b.Comment != null ||
+            b.GradeValue != null || b.DeferGrade || paper != null || homework is { Status: not 3 } ||
+            material.Pages.Any(p => p.Document != null && !IsManualPage(p.Document))))
+            throw new ReviewConflict("Upgrade only unstructured manual reviews without changing the assessment.");
         if (revision && material.Pages.Any(p => p.Document != null && ReadPage(p) == null))
             throw new ReviewConflict("Reload the complete reviewed source before editing.");
-        if (b.CropRegions != null || b.Composition != null || b.RequestId == Guid.Empty || b.Mode is not (null or "initial" or "revision") ||
-            revision != (old.Length != 0) || !revision && (material.Pages.Any(p => p.EditToken != null) || homework?.Status == 3))
+        if (b.CropRegions != null || b.Composition != null || b.RequestId == Guid.Empty || b.Mode is not (null or "initial" or "revision" or "upgrade") ||
+            revision != (old.Length != 0) || !revision && !upgrade && hasPrior)
             throw new ReviewConflict("Supply a request ID and explicitly revise existing marking results.");
         if (b.Questions == null || b.Questions.Any(q => q == null)) throw new ReviewConflict("Questions required.");
         var questions = revision ? old.Where(q => !b.Questions.Any(n => n.Id == q.Id)).Concat(b.Questions).ToArray() : b.Questions;
@@ -184,7 +190,7 @@ public sealed partial class HomeworkReview
         var comment = b.Comment?.Trim() ?? (revision ? view.Result?.Comment : null) ?? "";
         var grade = b.GradeValue ?? (revision ? detail?.GradeValue : null);
         if (comment.Length > 80 || comment.Any(char.IsControl)) throw new ReviewConflict("Invalid overall comment.");
-        if (homework != null)
+        if (homework != null && !upgrade)
         {
             if (!b.DeferGrade) HomeworkDomainService.ValidateReviewGrade(homework.GradingType, homework.MaxScore, grade);
             else if (grade != null || homework.GradingType == "CommentOnly")
@@ -254,6 +260,16 @@ public sealed partial class HomeworkReview
                 NoAnswersReason = answers.Length == 0 ? "promptOnly" : null
             }, saved, source.Document, "", ct, p => preview = p);
             var json = JsonNode.Parse(preview.Document)!.AsObject();
+            // Recovery provenance belongs to the source, not to a model or a particular revision.
+            if (source.Document != null && JsonNode.Parse(source.Document)?["recovery"] is JsonObject recovery)
+                json["recovery"] = recovery.DeepClone();
+            if (upgrade && source.Document != null)
+            {
+                var before = JsonNode.Parse(source.Document)!["marks"]!.AsArray();
+                var after = json["marks"]!.AsArray();
+                if (after.Count < before.Count || before.Where((mark, n) => !JsonNode.DeepEquals(mark, after[n])).Any())
+                    throw new ReviewConflict("Manual marks changed.");
+            }
             json["marking"] = JsonSerializer.SerializeToNode(local, MarkingJson);
             json["reviewMeta"]!["origin"] = "marking";
             var status = preview.Unclear.Length == 0 && unlocated.Length == 0 &&
@@ -274,7 +290,7 @@ public sealed partial class HomeworkReview
             });
         }
         if (issues.Count > 0) return Results.UnprocessableEntity(new { code = "MARKING_VALIDATION_FAILED", errors = issues });
-        var validation = new Validation([], comment, grade, revision ? "revision" : "initial",
+        var validation = new Validation([], comment, grade, b.Mode ?? "initial",
             next.Where(p => !p.Keep).Select(p => p.Position).ToArray(), b.DeferGrade);
         await save(next.ToArray(), validation);
         var latest = await ReadSheetAsync(scope, ct);
@@ -282,6 +298,17 @@ public sealed partial class HomeworkReview
             throw new ReviewConflict("Reload the committed result.");
         var remaining = await SyncAsync(scope, latest, changed, ct);
         return Results.Json(new { b.Id, b.RequestId, verified = true, replayed = false, latest.Snapshot, latest.Result, pendingSync = remaining });
+    }
+
+    private static bool IsManualPage(string document)
+    {
+        using var source = JsonDocument.Parse(document);
+        var root = source.RootElement;
+        return root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number &&
+            version.TryGetInt32(out var value) && value == 1 &&
+            root.TryGetProperty("marks", out var marks) && marks.ValueKind == JsonValueKind.Array &&
+            root.EnumerateObject().All(p => p.Name is "version" or "marks");
     }
 
     private static string CropDigest(Question q) => Fingerprint(new
