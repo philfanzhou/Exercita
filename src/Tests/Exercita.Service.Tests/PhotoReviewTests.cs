@@ -286,6 +286,7 @@ public sealed class PhotoReviewTests
             Questions: [question with { Regions = [stem with { SourceId = source }],
                 Answers = [correct with { Position = box with { SourceId = source } }] }], RequestId: Guid.NewGuid());
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported with { Mode = "initial", DeferGrade = true }));
         imported = imported with { Mode = "upgrade" };
         await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", imported with { GradeValue = 88 }));
         Assert.True((await Run("marking-submit", imported)).GetProperty("verified").GetBoolean());
@@ -314,6 +315,45 @@ public sealed class PhotoReviewTests
             Assert.Equal("Teacher comment", kept.ReviewComments);
             var annotation = await db.HomeworkAnnotations.SingleAsync(a => a.HomeworkId == existing);
             using var doc = JsonDocument.Parse(annotation.DocumentJson);
+            Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(oldMark),
+                doc.RootElement.GetProperty("marks")[0]));
+        }
+
+        var submittedId = Guid.NewGuid();
+        var pendingPaths = Enumerable.Range(0, 2).Select(_ =>
+            $"uploads/homework/{submittedId}/{student}/{Guid.NewGuid():N}.jpg").ToList();
+        await using (var db = database.Context())
+        {
+            db.Homeworks.Add(new HomeworkEntity { Id = submittedId, StudentId = student.ToString(), Status = 2,
+                Subject = 5, TeacherId = teacher, Title = "Submitted", GradingType = "Points", MaxScore = 100 });
+            db.HomeworkDetails.Add(new HomeworkDetailEntity { HomeworkId = submittedId, ImagePaths = pendingPaths,
+                SubmittedAt = DateTimeOffset.UtcNow });
+            db.HomeworkAnnotations.Add(new HomeworkAnnotationEntity { Id = Guid.NewGuid(), HomeworkId = submittedId,
+                EditToken = Guid.NewGuid(), UpdatedBy = teacher, SourceImagePath = pendingPaths[0],
+                DocumentJson = JsonSerializer.Serialize(new { version = 1, marks = new[] { oldMark } }),
+                CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var pendingView = await Run("marking-context", new(submittedId));
+        var pendingSources = pendingView.GetProperty("pages").EnumerateArray()
+            .Select(p => p.GetProperty("sourceId").GetGuid()).ToArray();
+        var publish = new Input(submittedId, Snapshot: pendingView.GetProperty("snapshot").GetString(),
+            Questions: [question with { Regions = [stem with { SourceId = pendingSources[0] }],
+                Answers = [correct with { Position = box with { SourceId = pendingSources[1] } }] }],
+            RequestId: Guid.NewGuid(), Mode: "initial", DeferGrade: true);
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", publish with { Mode = null }));
+        await Assert.ThrowsAsync<ReviewConflict>(() => Run("marking-submit", publish with { Mode = "upgrade", DeferGrade = false }));
+        Assert.True((await Run("marking-submit", publish)).GetProperty("verified").GetBoolean());
+        Assert.True((await Run("marking-submit", publish)).GetProperty("replayed").GetBoolean());
+        await using (var db = database.Context())
+        {
+            var reviewed = await db.HomeworkDetails.SingleAsync(d => d.HomeworkId == submittedId);
+            Assert.Equal(actor, reviewed.ReviewedBy);
+            Assert.Null(reviewed.GradeValue);
+            Assert.Equal(3, (await db.Homeworks.SingleAsync(h => h.Id == submittedId)).Status);
+            var saved = await db.HomeworkAnnotations.Where(a => a.HomeworkId == submittedId).ToListAsync();
+            Assert.Equal(2, saved.Count);
+            using var doc = JsonDocument.Parse(saved.Single(a => a.SourceImagePath == pendingPaths[0]).DocumentJson);
             Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(oldMark),
                 doc.RootElement.GetProperty("marks")[0]));
         }
