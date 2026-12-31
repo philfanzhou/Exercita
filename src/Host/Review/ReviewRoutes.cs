@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Exercita.Domain.Services;
@@ -33,14 +31,27 @@ public static class ReviewRoutes
     {
         services.AddSingleton<ReviewDrafts>();
         services.AddScoped<HomeworkReview>();
-        services.AddHttpClient("material-review", client =>
+        services.AddServiceMantleStaticApiKeys(PortalAccess.Catalog, configuration.GetSection("PortalAccess:Callers"));
+        var target = new Uri(configuration["Repractice:EmendaUrl"] ?? "http://localhost:5007");
+        if (configuration["MaterialReview:ApiKey"] is { } apiKey)
         {
-            client.BaseAddress = new Uri(configuration["Repractice:EmendaUrl"] ?? "http://localhost:5007");
-            client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", configuration["Repractice:EmendaKey"]);
-            client.DefaultRequestHeaders.Add("X-Material-Review", configuration["MaterialReview:Key"]);
-            client.MaxResponseContentBufferSize = 48 * 1024 * 1024;
-        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
-            new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+            ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
+            services.AddServiceMantleApiKeyClient("material-review", target, () => apiKey,
+                    configuration.GetValue<bool>("MaterialReview:AllowIsolatedHttp"))
+                .ConfigureHttpClient(client => client.MaxResponseContentBufferSize = 48 * 1024 * 1024)
+                .RemoveAllLoggers();
+        }
+        else
+        {
+            services.AddHttpClient("material-review", client =>
+            {
+                client.BaseAddress = target;
+                client.DefaultRequestHeaders.Add("X-Emenda-Api-Key", configuration["Repractice:EmendaKey"]);
+                client.DefaultRequestHeaders.Add("X-Material-Review", configuration["MaterialReview:Key"]);
+                client.MaxResponseContentBufferSize = 48 * 1024 * 1024;
+            }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+                new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        }
         services.AddHttpClient("review-images", client =>
         {
             client.BaseAddress = new Uri(configuration["StudentService:Url"] ?? "http://localhost:5005");
@@ -77,11 +88,9 @@ public static class ReviewRoutes
             HomeworkReview service, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
-            var key = app.Configuration["HomeworkReview:PortalKey"];
-            if (key is not { Length: >= 32 } || string.IsNullOrWhiteSpace(key) ||
-                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes("Bearer " + key)),
-                    SHA256.HashData(Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString()))))
-                return Results.Unauthorized();
+            var denial = await PortalAccess.CheckAsync(http, app.Configuration["HomeworkReview:PortalKey"],
+                PortalAccess.Required(operation));
+            if (denial != null) return denial;
             try
             {
                 // Whole-submission requests carry the question inventory or validation receipts.

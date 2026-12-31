@@ -1,6 +1,24 @@
 # Marking native submissions
 
-The trusted Portal adapter posts JSON to `/internal/material-review/{operation}` using the existing HomeworkReview portal bearer key. Never distribute this credential to students, devices or models. Bind the caller's current actor, student, grant, subject list, source permission and write permission before forwarding a request. The worker and MCP tool catalog are unchanged.
+The trusted Portal adapter posts JSON to `/internal/material-review/{operation}` using a trusted portal API key or the existing HomeworkReview portal bearer key. Never distribute this credential to students, devices or models. Bind the caller's current actor, student, grant, subject list, source permission and write permission before forwarding a request. The worker and MCP tool catalog are unchanged.
+
+## Trusted backend credentials
+
+PortalAccess:Callers is an optional static array. Configure distinct AppId, KeyHash (SHA-256 hex of the UTF-8 API key), Scopes, and optionally Enabled and ExpiresAt per trusted portal. Apply changes by restarting the service. Only enroll adapters already trusted to derive the current grant. Never issue these keys to workers that can invent a student or grant. The API key authenticates the adapter, while the portal still verifies membership and consent. All existing request checks and version rules apply.
+
+| Permission | Operations |
+|---|---|
+| marking.read | marking-context, marking-page |
+| marking.write | marking-submit including revisions |
+| mistake.pending.read | marking-pending |
+| mistake.collect | marking-collect |
+| mistake.recrop | marking-recrop |
+
+Use one X-Api-Key header. Simultaneous Authorization and X-Api-Key are refused. An invalid service credential never falls back to the legacy portal credential. Older review operations keep their existing portal-only entry. Keep HomeworkReview:PortalKey while these consumers still use it.
+
+For the outbound named material-review client, first provision an independent adapter key in Emenda and bind it to the existing product owner. Configure MaterialReview:ApiKey with the dedicated secret and Repractice:EmendaUrl with an HTTPS origin. Only isolated test networks may use MaterialReview:AllowIsolatedHttp=true. The client disables redirects and sends only X-Api-Key to that origin. Keep Repractice:EmendaKey for other clients. Absence of MaterialReview:ApiKey selects the previous X-Emenda-Api-Key and X-Material-Review pair at startup. No failed request is retried with another credential. Compare the same historical item ID through both paths before retiring either secret. Keep secrets out of logs, requests to models and client applications.
+
+## Request envelope
 
 Use the existing envelope with UUIDs for actor, student and grant. Supply one authorized kind per request. Valid kinds are `homework`, `repractice`, `exam` and `worksheet`. The existing `list` and task routes discover submissions. The new routes return plain JSON.
 

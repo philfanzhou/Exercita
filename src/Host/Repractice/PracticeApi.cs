@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Exercita.Database;
 using Exercita.Database.Entities;
@@ -63,11 +61,9 @@ public static class PracticeRoutes
             // Images and PDFs are validated by ETag; other commands keep their responses uncached.
             http.Response.Headers.CacheControl = op is "file" or "photo" or "preview-page"
                 ? "private, max-age=0, must-revalidate" : "no-store";
-            var key = app.Configuration["Repractice:PortalKey"];
-            if (key is not { Length: >= 32 } || !CryptographicOperations.FixedTimeEquals(
-                SHA256.HashData(Encoding.UTF8.GetBytes("Bearer " + key)),
-                SHA256.HashData(Encoding.UTF8.GetBytes(http.Request.Headers.Authorization.ToString()))))
-                return Results.Unauthorized();
+            var denial = await PhotoReviews.PortalAccess.CheckAsync(http, app.Configuration["Repractice:PortalKey"],
+                "repractice.access");
+            if (denial != null) return denial;
             try
             {
                 var scope = await http.Request.ReadFromJsonAsync<Scope>(ct);

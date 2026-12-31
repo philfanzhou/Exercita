@@ -12,7 +12,10 @@ public sealed class PracticeWorker(IServiceScopeFactory factory, IConfiguration 
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (config["Repractice:PortalKey"] is not { Length: >= 32 }) return;
+        if (config["Repractice:PortalKey"] is not { Length: >= 32 } &&
+            !config.GetSection("PortalAccess:Callers").GetChildren().Any(c =>
+                c.GetValue("Enabled", true) && c.GetSection("Scopes").Get<string[]>()?.Contains("repractice.access") == true))
+            return;
         await using var wake = new WorkSignal();
         while (!stoppingToken.IsCancellationRequested)
         {
