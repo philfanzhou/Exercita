@@ -129,10 +129,13 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
 
     public async Task<IResult> ReadAsync(string key, string? size, HttpContext http, CancellationToken ct)
     {
-        if (!Valid(key)) return Results.NotFound();
+        // The teacher editor previews the short-lived receipt before an assignment exists.
+        var staged = key.Split('/') is ["uploads", "staging", var part, "upload.jpg"] &&
+            Guid.TryParseExact(part, "N", out var id) && id != Guid.Empty && key == Stage(id);
+        if (!staged && !Valid(key)) return Results.NotFound();
         if (!await ExistsAsync(key, ct)) return Results.NotFound();
         var path = key;
-        if (size != null && Sizes.Contains(size))
+        if (!staged && size != null && Sizes.Contains(size))
         {
             var variant = Variant(key, size);
             try
