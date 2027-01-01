@@ -132,9 +132,7 @@ public sealed partial class HomeworkReview
             {
                 var attachment = attachments?.SingleOrDefault(a => a.Id == sourceId && a.Kind == "image");
                 if (attachment?.ImagePath == null) throw new ReviewConflict("Unknown source.");
-                using var client = clients.CreateClient("review-images");
-                return await client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
-                    Uri.EscapeDataString(attachment.ImagePath), ct);
+                return await practice.ReadImageAsync(attachment.ImagePath, ct);
             }
             var bytes = await fetch(i + 1);
             if (material.Pages[i].Digest is { Length: 64 } expected &&

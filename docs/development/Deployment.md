@@ -35,7 +35,8 @@ The helper creates a container named `exercita` and publishes to loopback by def
 | `CONSUL_CACHE_DIR` | Local Consul cache, default `./data/consul`. Protect the directory when persisting it. |
 | `PostgreSql:Host/Port/Username/Password`, `Database:Name` | Shared PostgreSQL credentials and service-owned database name. The existing default name is `ruoyu_study_homework`. |
 | `ConnectionStrings__Default` | Fallback PostgreSQL connection string when shared settings are unavailable. |
-| `StudentService__Url` | Reachable Student HTTP endpoint for durable cleanup of removed assignment images. |
+| `StudentService__Url` | Learner history reads only. |
+| `HomeworkImages__Key` | Private random credential shared with the two portal APIs, at least 32 characters. See [image migration](../modules/Homework/ImageStorage.md). |
 | `HomeworkService:Url` | Endpoint configured on the calling portals. The service listens on port 5009 inside its container. |
 
 In the Study deployment, shared settings come from `config/ruoyu/shared.json` and endpoint configuration from `config/ruoyu/service-endpoints.json`. The existing Consul identity and log label are `Ruoyu.Study.Homework`. Retain the same credentials, database, cache and consumer endpoint when replacing the legacy binary. Restart affected portals if their startup configuration changes.

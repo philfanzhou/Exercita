@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using Exercita.Database.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -6,7 +5,12 @@ using Exercita.Domain.Repositories;
 
 namespace Exercita.Database;
 
-public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogger<HomeworkImageCleaner> logger)
+public interface IAssignmentDeletion
+{
+    Task DeleteAttachmentsAsync(Guid homework, string student, string[] paths, CancellationToken ct);
+}
+
+public class HomeworkImageCleaner(HomeworkDbContext db, IAssignmentDeletion images, ILogger<HomeworkImageCleaner> logger)
     : IHomeworkImageCleaner
 {
     private const int MaxCleanupBatchSize = 100;
@@ -32,7 +36,7 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
             var reservedPaths = new List<string>();
 
             // Phase 1: claim the cleanup decision under the assignment lock with an exact claim id
-            // and a reclaimable lease, then commit before the outbound Student call so no
+            // and a reclaimable lease, then commit before the S3 delete so no
             // transaction or pooled connection spans the HTTP request.
             try
             {
@@ -74,15 +78,11 @@ public class HomeworkImageCleaner(HomeworkDbContext db, HttpClient client, ILogg
                 continue;
             }
 
-            // Phase 2: the outbound Student call runs without a transaction, lock or connection.
+            // Phase 2: the S3 delete runs without a transaction, lock or connection.
             try
             {
-                using var response = await client.PostAsJsonAsync("api/oss/homework-assignment-images/delete", new
-                {
-                    homeworkId = candidate.Key.HomeworkId, studentId = candidate.Key.StudentId,
-                    imagePaths = reservedPaths
-                }, cancellationToken);
-                response.EnsureSuccessStatusCode();
+                await images.DeleteAttachmentsAsync(candidate.Key.HomeworkId, candidate.Key.StudentId,
+                    reservedPaths.ToArray(), cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

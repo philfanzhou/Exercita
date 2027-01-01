@@ -185,6 +185,18 @@ async function main() {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
   const input = JSON.parse(Buffer.concat(chunks))
+  if (input.action === 'thumbnail') {
+    const { loadImage, createCanvas } = require('@napi-rs/canvas')
+    const source = await loadImage(Buffer.from(input.bytes, 'base64'))
+    const scale = Math.min(1, input.width / Math.max(source.width, source.height))
+    const canvas = createCanvas(Math.max(1, Math.round(source.width * scale)), Math.max(1, Math.round(source.height * scale)))
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
+    process.stdout.write(await canvas.encode('jpeg', 85))
+    return
+  }
   if (input.action === 'homework-review') return require('./review.cjs').run(input)
   const practice = require('./repractice.cjs')
   if (input.action) return practice.run(input)

@@ -28,9 +28,7 @@ public class RepracticeFlowTests
 
     private sealed class Partners(string student, Guid question) : HttpMessageHandler, IHttpClientFactory
     {
-        private readonly Guid part = Guid.NewGuid();
         private readonly Guid first = Guid.NewGuid(), second = Guid.NewGuid();
-        private byte[]? image;
         public bool Withdrawn;
         public List<LayoutEdit> LayoutAttempts { get; } = [];
         public HttpClient CreateClient(string name) => new(this, false);
@@ -56,19 +54,7 @@ public class RepracticeFlowTests
                 if (LayoutAttempts.Count == 1) return new(HttpStatusCode.ServiceUnavailable);
                 return Json(new { success = true, skipped = Array.Empty<Guid>() });
             }
-            if (path.EndsWith("/stage-image"))
-            {
-                image = await ((MultipartFormDataContent)request.Content!).Single().ReadAsByteArrayAsync(ct);
-                return Json(new { data = new { stagingPath = $"uploads/staging/{part:N}/upload.jpg" } });
-            }
-            if (path.EndsWith(part.ToString()))
-                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(image!) };
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
-            if (path.EndsWith("/promote"))
-            {
-                var id = body.GetProperty("homeworkId").GetGuid();
-                return Json(new { data = new { imagePaths = new[] { $"uploads/homework/{id}/{student}/{part:N}.jpg" } } });
-            }
             Assert.EndsWith("/assess", path);
             Assert.Equal(2, body.GetProperty("history").GetArrayLength());
             Assert.StartsWith("data:image/jpeg", body.GetProperty("pages")[0].GetProperty("paper").GetString());
@@ -92,7 +78,7 @@ public class RepracticeFlowTests
         var name = Guid.NewGuid().ToString();
         await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config)
             .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>()
-            .AddScoped<PracticeProviders>().AddDbContext<HomeworkDbContext>(o => o.UseInMemoryDatabase(name))
+            .AddScoped<Exercita.Host.IHomeworkPhotos, PhotoFixture>().AddScoped<PracticeProviders>().AddDbContext<HomeworkDbContext>(o => o.UseInMemoryDatabase(name))
             .BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomeworkDbContext>();
@@ -140,7 +126,7 @@ public class RepracticeFlowTests
             ["Worksheets:Storage:SecretKey"] = "S3RVER",
             ["Worksheets:RendererPath"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_RENDERER")
         };
-        foreach (var name in new[] { "Emenda","Student","Portal","Tutor","Catalog" })
+        foreach (var name in new[] { "Emenda","Portal","Tutor","Catalog" })
         {
             values["Repractice:" + name + "Url"] = "https://fixture.invalid";
             values["Repractice:" + name + "Key"] = new string('k',32);
@@ -148,7 +134,7 @@ public class RepracticeFlowTests
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).AddMemoryCache()
             .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>().AddSingleton<WorksheetFiles>()
-            .AddScoped<PracticeApi>().AddScoped<PracticeProviders>().AddScoped(_ => database.Context()).BuildServiceProvider();
+            .AddScoped<PracticeApi>().AddScoped<Exercita.Host.IHomeworkPhotos, Exercita.Host.HomeworkImages>().AddLogging().AddScoped<PracticeProviders>().AddScoped(_ => database.Context()).BuildServiceProvider();
         Scope actor = new(student, Guid.NewGuid().ToString(), true, [2], new());
         var other = actor with { ActorId = Guid.NewGuid().ToString() };
         var learner = actor with { Teacher = false, ActorId = "family" };

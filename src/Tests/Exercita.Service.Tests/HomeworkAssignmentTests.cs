@@ -24,7 +24,7 @@ public class HomeworkAssignmentTests : IDisposable
     private HomeworkDomainService Service => new(new HomeworkRepository(_db), new HomeworkDetailRepository(_db),
         new HomeworkProcessLogRepository(_db), new HomeworkDailySubmissionRepository(_db), new UnitOfWork(_db),
         NullLogger<HomeworkDomainService>.Instance, null, new HomeworkAttachmentRepository(_db),
-        new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance));
+        new HomeworkImageCleaner(_db, new DeletionFixture(_handler), NullLogger<HomeworkImageCleaner>.Instance));
 
     private HomeworkModel NewHomework(string type = "Normal") => new()
     {
@@ -256,7 +256,7 @@ public class HomeworkAssignmentTests : IDisposable
         (await _db.Homeworks.IgnoreQueryFilters().CountAsync()).Should().Be(2);
         (await _db.HomeworkAttachments.CountAsync(a => a.HomeworkId == homework.Id)).Should().Be(0);
         (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(0);
-        _handler.Paths.Should().ContainSingle().Which.Should().EndWith("/homework-assignment-images/delete");
+        _handler.Paths.Should().ContainSingle().Which.Should().EndWith("/delete");
         using var body = JsonDocument.Parse(_handler.Bodies.Single());
         body.RootElement.GetProperty("imagePaths").GetArrayLength().Should().Be(2);
     }
@@ -272,7 +272,7 @@ public class HomeworkAssignmentTests : IDisposable
         foreach (var item in await _db.HomeworkImageCleanup.ToListAsync()) item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(-1);
         await _db.SaveChangesAsync();
         _handler.Fail = false;
-        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+        var cleaner = new HomeworkImageCleaner(_db, new DeletionFixture(_handler), NullLogger<HomeworkImageCleaner>.Instance);
         (await cleaner.CleanAsync()).Should().BeTrue();
         (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(0);
         _handler.Bodies[0].Should().Be(_handler.Bodies[1]);
@@ -389,7 +389,7 @@ public class HomeworkAssignmentTests : IDisposable
         var homework = NewHomework();
         var paths = Attachments(homework).Where(a => a.Kind == "image").Select(a => a.ImagePath!).ToList();
         await Service.RegisterAssignmentUploadsAsync(homework.Id, _student, _teacher, paths);
-        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+        var cleaner = new HomeworkImageCleaner(_db, new DeletionFixture(_handler), NullLogger<HomeworkImageCleaner>.Instance);
         (await cleaner.CleanAsync()).Should().BeFalse();
         _handler.Paths.Should().BeEmpty();
         foreach (var item in await _db.HomeworkImageCleanup.ToListAsync()) item.NextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -424,7 +424,7 @@ public class HomeworkAssignmentTests : IDisposable
         await Service.RegisterAssignmentUploadsAsync(homework.Id, _student, _teacher, paths);
         (await _db.HomeworkImageCleanup.CountAsync()).Should().Be(2);
         (await _db.HomeworkImageCleanup.ToListAsync()).Should().OnlyContain(item => item.NextAttemptAt > DateTimeOffset.UtcNow);
-        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+        var cleaner = new HomeworkImageCleaner(_db, new DeletionFixture(_handler), NullLogger<HomeworkImageCleaner>.Instance);
         (await cleaner.CleanAsync()).Should().BeFalse();
         _handler.Paths.Should().BeEmpty();
     }
@@ -535,7 +535,7 @@ public class HomeworkAssignmentTests : IDisposable
         _db.HomeworkImageCleanup.Add(row);
         await _db.SaveChangesAsync();
         _handler.Fail = true;
-        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") },
+        var cleaner = new HomeworkImageCleaner(_db, new DeletionFixture(_handler),
             NullLogger<HomeworkImageCleaner>.Instance);
         (await cleaner.CleanAsync()).Should().BeFalse();
         _db.ChangeTracker.Clear();
@@ -556,7 +556,7 @@ public class HomeworkAssignmentTests : IDisposable
         var gate = new BlockingHandler();
         await using var cleanDb = new HomeworkDbContext(_options);
         var cleaner = new HomeworkImageCleaner(cleanDb,
-            new HttpClient(gate) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+            new DeletionFixture(gate), NullLogger<HomeworkImageCleaner>.Instance);
         using var cancellation = new CancellationTokenSource();
         var clean = cleaner.CleanAsync(null, cancellation.Token);
         await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -578,7 +578,7 @@ public class HomeworkAssignmentTests : IDisposable
         _db.HomeworkImageCleanup.Add(new() { HomeworkId = homework.Id, StudentId = _student, ImagePath = path,
             ClaimId = Guid.NewGuid(), LeaseUntil = DateTimeOffset.UtcNow.AddMinutes(-1) });
         await _db.SaveChangesAsync();
-        var cleaner = new HomeworkImageCleaner(_db, new HttpClient(_handler) { BaseAddress = new Uri("http://student/") },
+        var cleaner = new HomeworkImageCleaner(_db, new DeletionFixture(_handler),
             NullLogger<HomeworkImageCleaner>.Instance);
         (await cleaner.CleanAsync()).Should().BeTrue();
         _handler.Paths.Should().ContainSingle();
@@ -597,7 +597,7 @@ public class HomeworkAssignmentTests : IDisposable
         await using var firstDb = new HomeworkDbContext(_options);
         await using var secondDb = new HomeworkDbContext(_options);
         HomeworkImageCleaner Cleaner(HomeworkDbContext db) => new(db,
-            new HttpClient(gate) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+            new DeletionFixture(gate), NullLogger<HomeworkImageCleaner>.Instance);
 
         var first = Cleaner(firstDb).CleanAsync();
         await gate.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));

@@ -7,7 +7,7 @@ public sealed partial class HomeworkReview
 {
     private static string ActionOf(Preview p) => p.Keep ? "keep" : "replace";
 
-    // Studia promotes unique, non-overwriting homework paths. A legacy page can be kept
+    // Exercita promotes unique, non-overwriting homework paths. A legacy page can be kept
     // by identity, but a page patch also requires intact evidence for all visible groups.
     private static Preview? Stored(HomeworkAnnotationModel? annotation, int position)
     {

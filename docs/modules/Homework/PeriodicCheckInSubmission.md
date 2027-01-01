@@ -52,4 +52,4 @@
 
 - 当天首次提交新增一行 `homework_daily_submission`，并把作业状态从 `Pending` 更新为 `Submitted`。
 - 同一天再次提交覆盖该行的 `image_paths` 和 `submitted_at`（唯一索引 `homework_id, student_id, sub_date`），路径规则同样适用；本服务不删除被替换的图片。
-- 已存储暂存路径（`uploads/staging/...`）的历史行不迁移，日历照常返回；这些路径仍是在用引用，不得清理。
+- The [image migration](ImageStorage.md) replaces legacy staging references with permanent keys before the calendar serves them.
