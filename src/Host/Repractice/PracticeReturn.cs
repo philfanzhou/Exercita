@@ -72,7 +72,8 @@ public sealed partial class PracticeApi
                 break;
             case "upload":
                 if (scope.Teacher || !paper.CanUpload) return Forbidden();
-                if (input.Photo is not { Length: > 3 and <= 10485760 } bytes || bytes[0] != 255 || bytes[1] != 216)
+                var bytes = preparedPhoto?.Bytes ?? input.Photo;
+                if (bytes == null || (preparedPhoto == null && (bytes.Length is <= 3 or > 10485760 || bytes[0] != 255 || bytes[1] != 216)))
                     return Results.BadRequest();
                 var scan = prefetchedScan ?? await renderer.RunAsync(new { action = "scan", photo = bytes }, token);
                 var url = JsonSerializer.Deserialize<JsonElement>(scan).GetProperty("url").GetString();
@@ -83,7 +84,14 @@ public sealed partial class PracticeApi
                 Require(!paper.Pages.Any(x => x.Value.Digest == digest), "此照片已经上传");
                 if (paper.Pages.ContainsKey(slot) && (!input.Replace || input.Page != slot))
                     return Ok(new { duplicatePage = slot });
-                var part = await providers.PromoteAsync(paper, bytes, token);
+                Guid part;
+                if (preparedPhoto is { } ready)
+                {
+                    part = ready.Id;
+                    if (await services.GetRequiredService<HomeworkImages>().PromoteAsync(paper.Id,paper.StudentId,[part],false,token) == null)
+                        throw new InvalidDataException();
+                }
+                else part = await providers.PromoteAsync(paper, bytes, token);
                 if (paper.Pages.TryGetValue(slot, out var replaced)) ScheduleDelete(paper, replaced.Part);
                 paper.Pages[slot] = new Photo(part, digest);
                 if (paper.SubmittedAt != null) paper.Submit();
@@ -181,7 +189,7 @@ public sealed partial class PracticeApi
                 deadline.CancelAfter(timeout);
                 var ct = deadline.Token;
                 context.Response.StatusCode = StatusCodes.Status200OK;
-                context.Response.ContentType = "image/jpeg";
+                context.Response.ContentType = response.Content.Headers.ContentType?.MediaType == "image/png" ? "image/png" : "image/jpeg";
                 context.Response.Headers.ETag = entityTag.ToString();
                 context.Response.Headers.CacheControl = "private, max-age=0, must-revalidate";
                 if (length is { } known && known >= 0)

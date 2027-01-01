@@ -23,22 +23,28 @@ internal static class HomeworkImageRoutes
             if (!Authorized(app.Configuration["HomeworkImages:Key"], ctx.HttpContext.Request.Headers["X-Homework-Images"].ToString()))
                 return Results.Unauthorized();
             try { return await next(ctx); }
+            catch (InvalidDataException) { return Results.BadRequest(); }
+            catch (ImageProcessing.PendingImageException) { return Results.StatusCode(503); }
             catch (AmazonS3Exception ex)
             {
                 app.Logger.LogWarning("Image store request failed ({Status})", (int)ex.StatusCode);
                 return Results.StatusCode(503);
             }
         });
+        var normalize = app.Configuration.GetValue<bool>("Orientation:Enabled");
         group.MapPost("/stage-image", async (HttpRequest request, HomeworkImages images, CancellationToken ct) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest();
             var file = (await request.ReadFormAsync(ct)).Files.GetFile("file");
-            if (file == null || file.Length is <= 0 or > HomeworkImages.MaxBytes ||
-                file.ContentType.ToLowerInvariant() is not ("image/jpeg" or "image/png" or "image/webp" or "image/jpg"))
+            if (file == null || file.Length <= 0 || file.Length > (normalize ? 31457280 : HomeworkImages.MaxBytes))
+                return Results.BadRequest();
+            var mime = file.ContentType.ToLowerInvariant();
+            if (mime != "image/jpg" && (normalize ? !ImageProcessing.InputFormats.Supports(mime) :
+                mime is not ("image/jpeg" or "image/png" or "image/webp")))
                 return Results.BadRequest();
             var path = await images.StageAsync(file, ct);
             return Results.Ok(new { success = true, data = new { success = true, stagingPath = path } });
-        });
+        }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(31 * 1024 * 1024));
         group.MapPost("/homework-images/promote", (Batch batch, HomeworkImages images, CancellationToken ct) =>
             PromoteAsync(batch, images, false, ct));
         group.MapPost("/homework-assignment-images/promote", (Batch batch, HomeworkImages images, CancellationToken ct) =>

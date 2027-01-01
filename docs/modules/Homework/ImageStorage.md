@@ -9,3 +9,45 @@ The /api/oss group accepts POST stage-image (multipart file, 15 MiB maximum), PO
 Fence homework writers, snapshot PostgreSQL and back up source objects. Inventory every original, attachment, annotation source, daily image, practice return, pending deletion and derivative. Copy the three prefixes from learner storage without overwriting conflicting content. Verify SHA-256 with a second read. For each daily reference to uploads/staging/{part}/upload.jpg also copy to uploads/homework/{homework}/{student}/{part}.jpg with matching variants. Stop on missing references. Retain source copies. The initializer normalizes legacy JSONB string or array columns to text and substitutes these permanent keys in order. Repeated startup leaves permanent keys unchanged. No identifiers, grading fields or annotation documents change.
 
 Switch Exercita, both portal APIs, then Studia. Check row digests, ordered daily lists, every required read, upload retries, teacher attachments, cross-owner rejection and re-practice. Before reversing the switch fence writes and restore Studia routes, copy back new files and check every digest. The previous Exercita reads permanent daily paths. Restore a backup only on an isolated target and reconcile any subsequent writes.
+
+## Owner-published orientation
+
+Enable only after deploying StructaDoc v2 on the private network. Set
+`Orientation__Enabled=true`, `Orientation__Endpoint` (StructaDoc origin),
+`Orientation__ApiKey` (dedicated image:orient grant) and
+`Orientation__S3Origin` (same trusted path-style S3 origin as StructaDoc).
+Supply credentials through protected configuration. Never log the grant or signed URLs.
+
+The feature is off by default. Existing rows stay unqueued. Newly admitted originals
+are processed from the current content digest with an independent operation and
+attempt. Auto may return unchanged upright/uncertain JSON or verified normalized
+and/or rotated JPEG/PNG bytes. Explicit clockwise corrections are bound to the
+same source revision. Staged files are read back before a single guarded publication.
+A stale lease or changed source cannot publish. A crash leaves the old file current
+or the new file committed. Retired files remain eligible for delayed cleanup.
+
+Defaults under Orientation are Concurrency 2, HttpSeconds 40, WriteSeconds 30,
+LeaseSeconds 90 and SignatureSeconds 120. HTTP 429 honors Retry-After with jitter.
+Transient attempts back off for 5, 15, 30, 60 and 300 seconds then 15 minutes.
+Invalid media stops. Five consecutive service failures or an authorization error
+pause the instance. A 30-second health probe permits a single real call before
+recovering affected service retries. Monitor queue age (5/30 minutes), saturation
+(over 20% in five minutes, minimum 20 calls), outages (2/10 minutes) and cleanup
+overdue by 24 hours. Disable intake and drain before rolling back to old readers.
+Retain the additive schema, current image objects and protected database backup.
+
+
+For new staged uploads the existing part ID resolves to an image row and private
+UUID file under uploads/staging/. JPEG, PNG, WebP, BMP, HEIC/HEIF and AVIF inputs
+are limited to 30 MiB. StructaDoc checks decoding, at most 16,384 per edge and
+52 million pixels, and returns at most 15 MiB, 8,192 per edge and 16 million pixels.
+The staging receipt is returned immediately. Preview and promotion wait for a
+completed file (up to 40 seconds per part, then 503 for pending work, 400 for
+invalid media). Preserve part IDs on retry. Direct re-practice saves use the same
+check before publishing. Canonical paths remain immutable. The final MIME type
+comes from object metadata. Existing staging receipts and permanent files still
+resolve without image rows. Successful submissions retire their stage after copying.
+Assignment copies share a stage for repeated publication. Completed staging files
+expire after 24 hours, failed and abandoned writes after an hour. Promotion never
+expires an in-flight operation. Restore the previous reader only after draining
+staged receipts. The two tables are additive and contain no prior homework records.
