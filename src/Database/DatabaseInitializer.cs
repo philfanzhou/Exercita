@@ -12,6 +12,7 @@ public static class DatabaseInitializer
         await context.Database.ExecuteSqlRawAsync(HomeworkImageMigration.Sql);
         await context.Database.ExecuteSqlRawAsync(ImageOrientationSchema.Sql);
         await context.Database.ExecuteSqlRawAsync(ReviewQueueSchema.Sql);
+        await context.Database.ExecuteSqlRawAsync(SubmissionReadiness.Sql);
         await context.Database.ExecuteSqlRawAsync(ReviewSignals.Sql);
         // StorageReferences is retired (ADR-0030 step 4): drop the snapshot table if an earlier release created it.
         await context.Database.ExecuteSqlRawAsync("""

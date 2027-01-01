@@ -81,6 +81,19 @@ public sealed class OrientationFiles(WorksheetFiles files, IConfiguration config
         return file;
     }
 
+    internal Task<bool> BindAsync(Guid part, string path, CancellationToken ct) =>
+        HomeworkPromotion.BindAsync(source,part,path,ct);
+
+    internal Task<HomeworkPromotion.Preview?> PreviewAsync(string path, Guid? staged, CancellationToken ct) =>
+        HomeworkPromotion.PreviewAsync(source,path,staged,ct);
+
+    internal async Task ReleaseAsync(string path, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("DELETE FROM homework_image_promotion WHERE path=$1");
+        cmd.Parameters.AddWithValue(path);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     internal async Task<string?> ResolveAsync(Guid part, CancellationToken ct)
     {
         for (int i=0; i<160; i++)
@@ -109,6 +122,7 @@ public sealed class OrientationFiles(WorksheetFiles files, IConfiguration config
     {
         await using var cmd = source.CreateCommand("""
             UPDATE image SET orientation_status='discarded' WHERE image_id=$1 AND orientation_status='complete'
+                AND NOT EXISTS(SELECT FROM homework_image_promotion WHERE part=$1)
             """);
         cmd.Parameters.AddWithValue(part);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -118,8 +132,9 @@ public sealed class OrientationFiles(WorksheetFiles files, IConfiguration config
     {
         await using var expired = source.CreateCommand("""
             UPDATE image SET orientation_status='discarded'
-            WHERE (orientation_status IN ('failed','writing') AND orientation_started<now()-interval '1 hour')
-                OR (orientation_status='complete' AND orientation_started<now()-interval '24 hours')
+            WHERE NOT EXISTS(SELECT FROM homework_image_promotion WHERE part=image.image_id)
+                AND ((orientation_status IN ('failed','writing') AND orientation_started<now()-interval '1 hour')
+                OR (orientation_status='complete' AND orientation_started<now()-interval '24 hours'))
             """);
         await expired.ExecuteNonQueryAsync(ct);
         var remove = new List<(Guid Part,Guid File)>();

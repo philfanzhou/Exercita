@@ -178,7 +178,12 @@ public sealed partial class HomeworkReview
             revision != (old.Length != 0) || !revision && !upgrade && hasPrior && !annotatedSubmission)
             throw new ReviewConflict("Supply a request ID and explicitly revise existing marking results.");
         if (b.Questions == null || b.Questions.Any(q => q == null)) throw new ReviewConflict("Questions required.");
-        var questions = revision ? old.Where(q => !b.Questions.Any(n => n.Id == q.Id)).Concat(b.Questions).ToArray() : b.Questions;
+        // An initial ticket for a new full submission replaces the previous automatic result.
+        // Ordinary feedback still edits only the targeted questions.
+        var resubmission = revision && homework != null && b.Work?.Category == "initial";
+        var questions = revision && !resubmission
+            ? old.Where(q => !b.Questions.Any(n => n.Id == q.Id)).Concat(b.Questions).ToArray()
+            : b.Questions;
         var issues = ValidateMarking(questions, pages, scope.Subjects,
             view.Attachments.Where(a => a.Kind == "image").Select(a => a.Id).ToArray());
         if (issues.Count != 0) return Results.UnprocessableEntity(new { code = "MARKING_VALIDATION_FAILED", errors = issues });
@@ -189,7 +194,7 @@ public sealed partial class HomeworkReview
                 throw new ReviewConflict("Each question must have an authorized subject consistent with its source.");
             if (material.Subject == null && old.Any(o => o.Id == q.Id && o.Subject != q.Subject))
                 throw new ReviewConflict("A revision cannot change a question's subject.");
-            if (old.SingleOrDefault(o => o.Id == q.Id) is { } previous &&
+            if (!resubmission && old.SingleOrDefault(o => o.Id == q.Id) is { } previous &&
                 previous.Answers.Any(a => !q.Answers.Any(n => n.EvidenceId == a.EvidenceId && n.Ref == a.Ref)))
                 throw new ReviewConflict("Do not drop or reidentify existing responses.");
         }

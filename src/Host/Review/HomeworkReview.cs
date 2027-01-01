@@ -146,6 +146,13 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 !Guid.TryParseExact(path.AsSpan(prefix.Length, 32), "N", out _)))
             throw new ReviewConflict("A complete set of original submission photos is required.");
 
+        var gate = await db.Database.SqlQuery<Admission>($"""
+            SELECT homework_ready({input.Id}) AS "Ready",coalesce(r.automatic,false) AS "Automatic",
+                coalesce(r.protected,false) AS "Protected",r.ticket AS "Ticket"
+            FROM (SELECT 1) seed LEFT JOIN submission_readiness r ON r.homework_id={input.Id}
+            """).SingleAsync(ct);
+        if (!gate.Ready && operation is not ("withdraw" or "status"))
+            throw new ReviewConflict("The submitted pages are not ready.");
         var previous = (await domain.GetAnnotationsAsync(input.Id, ct)).ToDictionary(a => a.SourceImagePath);
         if (operation == "submit" && previous.Values.Any(a =>
             System.Text.Json.Nodes.JsonNode.Parse(a.DocumentJson)?["marking"] != null))
@@ -174,7 +181,8 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         {
             CheckTarget(input.Work, paths.Select(p => previous.GetValueOrDefault(p)?.EditToken).ToArray());
             return Reply(await Queue(scope).Execute(operation, homework.Subject, version, ct,
-                canStart: homework.Status == 2 && previous.Count == 0));
+                canStart: !gate.Protected && ((homework.Status == 2 && previous.Count == 0) ||
+                    (gate.Automatic && gate.Ticket != null && gate.Ticket == input.Work?.TaskId))));
         }
         if (operation.StartsWith("marking-", StringComparison.Ordinal))
         {
@@ -186,6 +194,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             async Task<IResult> SaveMarking(Preview[] rendered, Validation validation)
             {
                 var taskRow = await CheckSubmissionAsync(scope, version, rendered, ct);
+                if (taskRow != null) await AuthorizeAutomaticAsync(input.Id,taskRow,ct);
                 var receiptId = Identity(scope.Student, input.Kind, input.Id, input.RequestId);
                 var result = await PublishAsync(scope, homework, previous, paths, rendered, validation, receiptId, ct);
                 if (taskRow != null) await FinishAsync(scope, taskRow, validation, ct);
@@ -268,6 +277,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         var valid = drafts.Get<Validation>(input.ValidationToken, snapshot);
         var ready = Collect(valid.Tokens, valid.Positions, saved, bindings, valid.Audits);
         var task = await CheckSubmissionAsync(scope, version, ready, ct);
+        if (task != null) await AuthorizeAutomaticAsync(input.Id,task,ct);
         var receipt = await PublishAsync(scope, homework, previous, paths, ready, valid, requestId, ct);
         if (task != null) await FinishAsync(scope, task, valid, ct);
         await tx!.CommitAsync(ct);

@@ -41,13 +41,13 @@ For new staged uploads the existing part ID resolves to an image row and private
 UUID file under uploads/staging/. JPEG, PNG, WebP, BMP, HEIC/HEIF and AVIF inputs
 are limited to 30 MiB. StructaDoc checks decoding, at most 16,384 per edge and
 52 million pixels, and returns at most 15 MiB, 8,192 per edge and 16 million pixels.
-The staging receipt is returned immediately. Preview and promotion wait for a
-completed file (up to 40 seconds per part, then 503 for pending work, 400 for
-invalid media). Preserve part IDs on retry. Direct re-practice saves use the same
-check before publishing. Canonical paths remain immutable. The final MIME type
-comes from object metadata. Existing staging receipts and permanent files still
-resolve without image rows. Successful submissions retire their stage after copying.
-Assignment copies share a stage for repeated publication. Completed staging files
-expire after 24 hours, failed and abandoned writes after an hour. Promotion never
-expires an in-flight operation. Restore the previous reader only after draining
-staged receipts. The two tables are additive and contain no prior homework records.
+The staging receipt is returned immediately. Private previews can serve the
+current file with X-Image-Pending: 1 while processing. Never cache interim
+thumbnails. Promotion reserves each immutable destination in
+homework_image_promotion. The worker copies the completed revision, verifies
+length and SHA-256 from storage and only then releases the reservation.
+Reservations protect shared staged files from expiration. A failed part keeps
+the corresponding batch blocked. Reuse part IDs for retries. Direct practice
+saves wait for published bytes before recognition. Legacy permanent paths
+and staging receipts retain their existing reader. Drain pending copies and
+submission work before rollback. See [review dispatch](../review-signals.md).

@@ -61,7 +61,7 @@ internal static class HomeworkImageRoutes
             batch.PartIds.Any(p => !Guid.TryParseExact(p, "N", out var id) || id == Guid.Empty))
             return Results.BadRequest();
         var parts = batch.PartIds.Select(x => Guid.ParseExact(x, "N")).Distinct().ToArray();
-        var paths = await images.PromoteAsync(batch.HomeworkId, batch.StudentId.ToString(), parts, assignment, ct);
+        var paths = await images.PromoteAsync(batch.HomeworkId, batch.StudentId.ToString(), parts, assignment, ct, defer: true);
         return paths == null ? Results.BadRequest(new { success = false, message = "Missing staged image" })
             : Results.Ok(new { success = true, data = new { success = true, imagePaths = paths } });
     }
