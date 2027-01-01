@@ -1,5 +1,10 @@
 # 一次性作业生命周期
 
+Photo readiness does not change deadlines or submission permissions. Additions,
+removals and replacements use the complete latest ordered list. Preserve manual
+assessments, including changes made while automatic work is running.
+See [review dispatch](../review-signals.md).
+
 Normal assignment creators alone may edit or delete their own assignments; any submission prevents deletion. Managed-student teachers continue to share read, review, annotation and history access. See [assignment rules](./Homework.md#assignment-attachments-editing-and-deletion).
 
 - Normal 在 `Pending`、`Submitted` 和 `Reviewed` 状态都允许提交图片；首次提交将 `Pending` 更新为 `Submitted`，后续提交追加图片并保持当前状态和已有批阅结果。

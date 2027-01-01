@@ -15,7 +15,14 @@ internal static class ReviewSignals
                 IF NEW.due IS NOT NULL THEN PERFORM pg_notify('ruoyu_practice',''); END IF;
                 IF NEW.kind='paper' THEN
                     PERFORM pg_notify('ruoyu_change',md5(NEW.student_id));
-                    IF NEW.state='submitted' AND (TG_OP='INSERT' OR OLD.state IS DISTINCT FROM NEW.state) THEN
+                    IF NEW.state='submitted' AND (TG_OP='INSERT' OR OLD.state IS DISTINCT FROM NEW.state
+                        OR OLD.payload->'pages' IS DISTINCT FROM NEW.payload->'pages') THEN
+                        IF TG_OP='UPDATE' AND OLD.payload->'pages' IS DISTINCT FROM NEW.payload->'pages' THEN
+                            UPDATE review_task SET state='superseded',lease=NULL
+                            WHERE owner=tenant AND kind='repractice' AND source_id=NEW.id
+                                AND payload->>'category'='initial'
+                                AND state IN ('pending','processing','retrying','waiting_evidence');
+                        END IF;
                         pupil:=NEW.student_id; course:=NEW.subject; category:='repractice'; material:=NEW.id;
                     END IF;
                 END IF;
@@ -25,11 +32,8 @@ internal static class ReviewSignals
                 ELSE
                     candidate:=NEW.id;
                 END IF;
-                category:='homework';
-                SELECT h.student_id,h.subject,h.id INTO pupil,course,material
-                FROM homework h JOIN homework_detail d ON d.homework_id=h.id
-                WHERE h.id=candidate AND h.deleted_at IS NULL AND h.status=2 AND h.homework_type='Normal'
-                    AND d.submitted_at IS NOT NULL AND d.image_paths NOT IN ('','[]');
+                PERFORM admit_submission(candidate);
+                RETURN NULL;
             END IF;
             IF material IS NOT NULL THEN
                 INSERT INTO review_task(id,owner,student_id,subject,kind,source_id,version,state,due,attempts,payload,created_at)
@@ -46,7 +50,7 @@ internal static class ReviewSignals
             FOR EACH ROW EXECUTE FUNCTION exercita_signal();
         CREATE OR REPLACE TRIGGER review_ready AFTER INSERT OR UPDATE OF image_paths,submitted_at ON homework_detail
             FOR EACH ROW EXECUTE FUNCTION exercita_signal();
-        CREATE OR REPLACE TRIGGER review_ready AFTER INSERT OR UPDATE OF due,state ON homework_practice
+        CREATE OR REPLACE TRIGGER review_ready AFTER INSERT OR UPDATE OF due,state,payload ON homework_practice
             FOR EACH ROW EXECUTE FUNCTION exercita_signal();
         CREATE OR REPLACE TRIGGER review_ready AFTER INSERT OR UPDATE OF due,state ON review_task
             FOR EACH ROW EXECUTE FUNCTION exercita_signal();

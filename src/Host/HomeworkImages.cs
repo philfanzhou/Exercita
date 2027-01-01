@@ -88,7 +88,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
     }
 
     // Part IDs are random, single-use upload capabilities. A retry must never replace a final object.
-    public async Task<string[]?> PromoteAsync(Guid homework, string student, Guid[] parts, bool assignment, CancellationToken ct)
+    public async Task<string[]?> PromoteAsync(Guid homework, string student, Guid[] parts, bool assignment, CancellationToken ct, bool defer = false)
     {
         var prefix = Prefix(homework, student, assignment);
         var keys = parts.Select(p => prefix + $"{p:N}.jpg").ToArray();
@@ -96,7 +96,9 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         var sources = parts.Select(Stage).ToArray();
         for (var i = 0; i < keys.Length; i++)
         {
+            if (defer && orientation != null && await orientation.PreviewAsync(keys[i], null, ct) != null) continue;
             if (await ExistsAsync(keys[i], ct)) continue;
+            if (defer && orientation != null && await orientation.BindAsync(parts[i],keys[i],ct)) continue;
             if (orientation != null)
                 sources[i] = await orientation.ResolveAsync(parts[i],ct) ?? sources[i];
             if (!await ExistsAsync(sources[i], ct)) return null;
@@ -157,8 +159,16 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         var staged = key.Split('/') is ["uploads", "staging", var part, "upload.jpg"] &&
             Guid.TryParseExact(part, "N", out var id) && id != Guid.Empty && key == Stage(id);
         if (!staged && !Valid(key)) return Results.NotFound();
-        if (staged && orientation != null)
-            key = await orientation.ResolveAsync(Guid.ParseExact(key.Split('/')[2],"N"),ct) ?? key;
+        if (orientation != null)
+        {
+            var current = await orientation.PreviewAsync(key, staged ? Guid.ParseExact(key.Split('/')[2],"N") : null, ct);
+            if (current != null)
+            {
+                key = current.Key;
+                staged = true; // Never cache a thumbnail of a temporary version.
+                if (current.Pending) http.Response.Headers["X-Image-Pending"] = "1";
+            }
+        }
         if (!await ExistsAsync(key, ct)) return Results.NotFound();
         var path = key;
         if (!staged && size != null && Sizes.Contains(size))
@@ -187,7 +197,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         {
             using var source = await Client.GetObjectAsync(Bucket, path, ct);
             await source.ResponseStream.CopyToAsync(output, ct);
-        }, contentType == "image/png" ? "image/png" : "image/jpeg");
+        }, ImageProcessing.InputFormats.Supports(contentType) ? contentType : "image/jpeg");
     }
 
     public Task DeleteAsync(Guid homework, string student, string[] paths, CancellationToken ct) =>
@@ -203,6 +213,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
             throw new InvalidDataException("Invalid image scope.");
         foreach (var path in paths)
         {
+            if (orientation != null) await orientation.ReleaseAsync(path,ct);
             var keys = new List<string> { path };
             if (assignment)
             {

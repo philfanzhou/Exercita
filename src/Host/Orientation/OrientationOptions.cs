@@ -40,6 +40,7 @@ internal sealed record OrientationOptions
         services.AddSingleton<OrientationMonitor>();
         services.AddHostedService(s => s.GetRequiredService<OrientationMonitor>());
         services.AddHostedService<OrientationWorker>();
+        services.AddHostedService<HomeworkPromotion>();
     }
 }
 
