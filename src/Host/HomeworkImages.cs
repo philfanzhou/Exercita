@@ -14,7 +14,7 @@ public interface IHomeworkPhotos
 }
 
 public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer renderer,
-    ILogger<HomeworkImages> logger) : IHomeworkPhotos, IAssignmentDeletion
+    ILogger<HomeworkImages> logger, ImageProcessing.OrientationFiles? orientation = null) : IHomeworkPhotos, IAssignmentDeletion
 {
     internal const int MaxBytes = 15 * 1024 * 1024;
     private static readonly string[] Sizes = ["thumbnail", "small", "medium"];
@@ -56,15 +56,32 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
 
     public async Task<string> StageAsync(IFormFile file, CancellationToken ct)
     {
-        var key = Stage(Guid.NewGuid());
+        var id = Guid.NewGuid();
+        var key = Stage(id);
         await using var input = file.OpenReadStream();
-        await WriteAsync(key, input, file.ContentType, ct);
+        if (orientation != null)
+        {
+            if (file.Length is <= 0 or > 31457280) throw new InvalidDataException();
+            var bytes = new byte[checked((int)file.Length)];
+            await input.ReadExactlyAsync(bytes,ct);
+            var mime = file.ContentType.ToLowerInvariant();
+            await orientation.SubmitAsync(id,bytes,mime == "image/jpg" ? "image/jpeg" : mime,ct);
+        }
+        else await WriteAsync(key, input, file.ContentType, ct);
         return key;
     }
 
     public async Task<Guid> SaveAsync(Guid homework, string student, byte[] photo, CancellationToken ct)
     {
         var part = Guid.NewGuid();
+        if (orientation != null)
+        {
+            var mime = new[]{"image/jpeg","image/png","image/webp","image/bmp","image/heif"}
+                .FirstOrDefault(type => ImageProcessing.InputFormats.Matches(photo,type)) ?? throw new InvalidDataException();
+            await orientation.SubmitAsync(part,photo,mime,ct);
+            if (await PromoteAsync(homework,student,[part],false,ct) == null) throw new InvalidDataException();
+            return part;
+        }
         using var input = new MemoryStream(photo, false);
         await WriteAsync(Prefix(homework, student) + $"{part:N}.jpg", input, "image/jpeg", ct);
         return part;
@@ -76,10 +93,13 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         var prefix = Prefix(homework, student, assignment);
         var keys = parts.Select(p => prefix + $"{p:N}.jpg").ToArray();
         var missing = new List<int>();
+        var sources = parts.Select(Stage).ToArray();
         for (var i = 0; i < keys.Length; i++)
         {
             if (await ExistsAsync(keys[i], ct)) continue;
-            if (!await ExistsAsync(Stage(parts[i]), ct)) return null;
+            if (orientation != null)
+                sources[i] = await orientation.ResolveAsync(parts[i],ct) ?? sources[i];
+            if (!await ExistsAsync(sources[i], ct)) return null;
             missing.Add(i);
         }
         foreach (var i in missing)
@@ -87,12 +107,16 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
             await Client.CopyObjectAsync(new CopyObjectRequest
             {
                 SourceBucket = Bucket, DestinationBucket = Bucket,
-                SourceKey = Stage(parts[i]), DestinationKey = keys[i]
+                SourceKey = sources[i], DestinationKey = keys[i]
             }, ct);
         }
         // Leave the immutable copies available for a retry after a partial failure.
         if (!assignment)
-            foreach (var i in missing) await files.DeleteAsync(Stage(parts[i]), ct);
+            foreach (var i in missing)
+            {
+                if (orientation != null && sources[i] != Stage(parts[i])) await orientation.RetireAsync(parts[i],ct);
+                else await files.DeleteAsync(Stage(parts[i]), ct);
+            }
         return keys;
     }
 
@@ -116,7 +140,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
             source = response;
             Content = new StreamContent(source.ResponseStream);
             Content.Headers.ContentLength = source.Headers.ContentLength;
-            Content.Headers.ContentType = new("image/jpeg");
+            Content.Headers.ContentType = new(response.Headers.ContentType == "image/png" ? "image/png" : "image/jpeg");
         }
         protected override void Dispose(bool disposing)
         {
@@ -133,6 +157,8 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         var staged = key.Split('/') is ["uploads", "staging", var part, "upload.jpg"] &&
             Guid.TryParseExact(part, "N", out var id) && id != Guid.Empty && key == Stage(id);
         if (!staged && !Valid(key)) return Results.NotFound();
+        if (staged && orientation != null)
+            key = await orientation.ResolveAsync(Guid.ParseExact(key.Split('/')[2],"N"),ct) ?? key;
         if (!await ExistsAsync(key, ct)) return Results.NotFound();
         var path = key;
         if (!staged && size != null && Sizes.Contains(size))
@@ -156,11 +182,12 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
             }
         }
         http.Response.Headers.CacheControl = "private, no-store";
+        var contentType = (await Client.GetObjectMetadataAsync(Bucket,path,ct)).Headers.ContentType;
         return Results.Stream(async output =>
         {
             using var source = await Client.GetObjectAsync(Bucket, path, ct);
             await source.ResponseStream.CopyToAsync(output, ct);
-        }, "image/jpeg");
+        }, contentType == "image/png" ? "image/png" : "image/jpeg");
     }
 
     public Task DeleteAsync(Guid homework, string student, string[] paths, CancellationToken ct) =>
@@ -177,7 +204,12 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         foreach (var path in paths)
         {
             var keys = new List<string> { path };
-            if (assignment) keys.Add(Stage(Guid.ParseExact(Path.GetFileNameWithoutExtension(path), "N")));
+            if (assignment)
+            {
+                var id = Guid.ParseExact(Path.GetFileNameWithoutExtension(path), "N");
+                if (orientation != null) await orientation.RetireAsync(id,ct);
+                keys.Add(Stage(id));
+            }
             foreach (var key in keys)
             {
                 foreach (var size in Sizes) await files.DeleteAsync(Variant(key, size), ct);

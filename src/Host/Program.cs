@@ -58,6 +58,7 @@ builder.Services.AddScoped<IHomeworkProcessLogRepository, HomeworkProcessLogRepo
 builder.Services.AddScoped<IHomeworkDailySubmissionRepository, HomeworkDailySubmissionRepository>();
 builder.Services.AddScoped<IHomeworkAnnotationRepository, HomeworkAnnotationRepository>();
 builder.Services.AddScoped<IHomeworkAttachmentRepository, HomeworkAttachmentRepository>();
+ImageProcessing.OrientationOptions.Register(builder.Services,builder.Configuration,connectionString);
 builder.Services.AddSingleton<HomeworkImages>();
 builder.Services.AddSingleton<IHomeworkPhotos>(services => services.GetRequiredService<HomeworkImages>());
 builder.Services.AddSingleton<IAssignmentDeletion>(services => services.GetRequiredService<HomeworkImages>());

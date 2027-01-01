@@ -133,7 +133,8 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
             var reference = paper.Pages[page];
             var photo = await PhotoAsync(paper, reference.Part, ct);
             if (Digest(photo) != reference.Digest) throw new InvalidDataException();
-            pages.Add(new { page, paper = clean[page], photo = "data:image/jpeg;base64," + Convert.ToBase64String(photo) });
+            var mime = ImageProcessing.InputFormats.Matches(photo,"image/png") ? "image/png" : "image/jpeg";
+            pages.Add(new { page, paper = clean[page], photo = $"data:{mime};base64," + Convert.ToBase64String(photo) });
         }
         var sources = await SourcesAsync(paper.StudentId, [paper.Subject], ct, [item.Id]);
         var history = sources.Where(x => x.CollectedAt <= paper.SubmittedAt)
