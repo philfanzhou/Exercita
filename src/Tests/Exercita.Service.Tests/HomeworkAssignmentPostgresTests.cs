@@ -244,7 +244,7 @@ public sealed class HomeworkAssignmentPostgresTests
             await using var second = new HomeworkDbContext(options);
             var handler = new CleanupGate();
             HomeworkImageCleaner Cleaner(HomeworkDbContext db) => new(db,
-                new HttpClient(handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance);
+                new DeletionFixture(handler), NullLogger<HomeworkImageCleaner>.Instance);
             var firstClean = Cleaner(first).CleanAsync();
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             try
@@ -273,7 +273,7 @@ public sealed class HomeworkAssignmentPostgresTests
             await cleaning.SaveChangesAsync();
             var handler = new CleanupGate();
             var clean = new HomeworkImageCleaner(cleaning,
-                new HttpClient(handler) { BaseAddress = new Uri("http://student/") }, NullLogger<HomeworkImageCleaner>.Instance).CleanAsync();
+                new DeletionFixture(handler), NullLogger<HomeworkImageCleaner>.Instance).CleanAsync();
             await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             try
             {
@@ -306,7 +306,7 @@ public sealed class HomeworkAssignmentPostgresTests
                 ImagePath = $"uploads/homework_assignments/{homework.Id:D}/{homework.StudentId}/{Guid.NewGuid():N}.jpg" });
             await cleaning.SaveChangesAsync();
             var cleaner = new HomeworkImageCleaner(cleaning,
-                new HttpClient(new FailingHandler()) { BaseAddress = new Uri("http://student/") },
+                new DeletionFixture(new FailingHandler()),
                 NullLogger<HomeworkImageCleaner>.Instance);
             (await cleaner.CleanAsync()).Should().BeFalse();
             await using var verify = new HomeworkDbContext(options);
@@ -329,7 +329,7 @@ public sealed class HomeworkAssignmentPostgresTests
             await cleaning.SaveChangesAsync();
             var gate = new CleanupGate();
             var cleaner = new HomeworkImageCleaner(cleaning,
-                new HttpClient(gate) { BaseAddress = new Uri("http://student/") },
+                new DeletionFixture(gate),
                 NullLogger<HomeworkImageCleaner>.Instance);
             using var cancellation = new CancellationTokenSource();
             var clean = cleaner.CleanAsync(null, cancellation.Token);

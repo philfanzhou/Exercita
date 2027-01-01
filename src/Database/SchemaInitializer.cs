@@ -247,7 +247,7 @@ internal static class SchemaInitializer
                     homework_id uuid NOT NULL,
                     student_id uuid NOT NULL,
                     sub_date date NOT NULL,
-                    image_paths jsonb NOT NULL DEFAULT '[]',
+                    image_paths text NOT NULL DEFAULT '[]',
                     status character varying(20) NOT NULL DEFAULT 'absent',
                     submitted_at timestamp with time zone NULL,
                     created_at timestamp with time zone NOT NULL DEFAULT now(),

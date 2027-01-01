@@ -43,7 +43,7 @@ currently owns the physical deletion: a non-null `claim_id` is an exact,
 round-trippable in-flight state, and its lease lets another worker reclaim a row
 after a crash. Upload registration refuses (`HOMEWORK_CONFLICT`) while a claim is
 in flight for one of its paths, and attachment replacement never accepts a
-claimed path even if a fresh reservation row exists. The outbound Student delete
+claimed path even if a fresh reservation row exists. The S3 delete
 runs without the transaction or lock; the claim is committed before the call and
 released with an uncancelled save when the call fails or is cancelled.
 
@@ -65,13 +65,9 @@ reviews and timestamps remain unchanged. Missing attachments read as an empty
 list. No destructive backfill is needed. Editing one old multi-student check-in
 row detaches only that row into a fresh single-student batch.
 
-1. Deploy Student's assignment image promotion/deletion routes.
-2. Deploy Exercita; ensure the shared `StudentService:Url` resolves to Student
-   from its runtime network. Consul already supplies this service endpoint;
-   `StudentService__Url` can override it. Local fallback is `http://localhost:5005`.
-   The hosted cleanup worker starts after schema initialization.
-3. Deploy Teacher BFF and both teacher/student frontends. Old requests without
-   attachments preserve existing collections; old multi-student creation is rejected.
+1. Follow the [homework image migration](../../modules/Homework/ImageStorage.md) before starting the new service.
+2. The hosted cleanup worker starts after schema initialization and uses the private Exercita bucket.
+3. Switch both portal APIs and then retire the old Student routes.
 
 Keep the additive schema on rollback. Once a task has been soft-deleted, do not
 roll back to an Exercita binary that ignores `deleted_at`: it would expose deleted
@@ -86,5 +82,4 @@ to an **owned disposable PostgreSQL 15 instance** to enable real migration and
 concurrency tests; the test role must create/drop databases. Each test uses an
 isolated database. `HomeworkAssignmentPostgresTests` covers additive upgrade,
 legacy-image retention and both outcomes of submit/delete races. Assignment tests
-also cover permission checks, partial storage failure and durable retry. Student's
-`HomeworkAssignmentImageTests` covers scoped deletion and thumbnail/staging cleanup.
+also cover permission checks, partial storage failure and durable retry.

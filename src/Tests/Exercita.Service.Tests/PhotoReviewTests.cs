@@ -186,7 +186,7 @@ public sealed class PhotoReviewTests
             var service = new HomeworkReview(db, domain, renderer, drafts, photos,
                 new PracticeProviders(photos, new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?> { ["Repractice:StudentUrl"] = "http://photos.invalid",
-                        ["Repractice:StudentKey"] = "test" }).Build(), renderer));
+                        ["Repractice:StudentKey"] = "test" }).Build(), renderer, new PhotoFixture(photos)));
             var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation is "marking-submit" or "marking-reconcile", input),
                 operation, default);
             return result is IValueHttpResult response
@@ -391,7 +391,7 @@ public sealed class PhotoReviewTests
             var service = new HomeworkReview(db, domain, renderer, drafts, photos,
                 new PracticeProviders(photos, new ConfigurationBuilder().AddInMemoryCollection(
                     new Dictionary<string, string?> { ["Repractice:StudentUrl"] = "http://photos.invalid",
-                        ["Repractice:StudentKey"] = "test" }).Build(), renderer));
+                        ["Repractice:StudentKey"] = "test" }).Build(), renderer, new PhotoFixture(photos)));
             var result = await service.ExecuteAsync(new Scope(actor, student, grant, [subject], operation == "submit", input),
                 operation, default);
             return result is IValueHttpResult response

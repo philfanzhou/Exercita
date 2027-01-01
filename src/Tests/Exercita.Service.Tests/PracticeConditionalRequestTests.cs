@@ -77,7 +77,7 @@ public class PracticeConditionalRequestTests
             var handler = new NoCallHandler();
             var config = new ConfigurationBuilder().Build();
             var renderer = new WorksheetRenderer(config);
-            var providers = new PracticeProviders(handler, config, renderer);
+            var providers = new PracticeProviders(handler, config, renderer, new PhotoFixture(handler));
             // Worksheet storage is deliberately unregistered: the not-modified path must return before resolving it.
             var services = new ServiceCollection().AddLogging().BuildServiceProvider();
             var cache = new MemoryCache(new MemoryCacheOptions());

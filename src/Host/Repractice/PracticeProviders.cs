@@ -6,12 +6,12 @@ using static Exercita.Domain.Models.Practice;
 
 namespace Exercita.Host.Repractice;
 
-public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration config, WorksheetRenderer renderer)
+public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration config, WorksheetRenderer renderer, IHomeworkPhotos photos)
 {
     public bool LayoutEnabled => config["Repractice:CatalogLayoutKey"] is { Length: >= 32 } key &&
         !string.IsNullOrWhiteSpace(key) && key != config["Repractice:CatalogKey"];
 
-    /// <summary>Deadline for streaming one practice photo from Student to the client.</summary>
+    /// <summary>Deadline for streaming one practice photo from the image store to the client.</summary>
     public TimeSpan PhotoCopyTimeout => config.GetValue<double?>("Repractice:PhotoCopyTimeoutSeconds")
         is { } seconds && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
 
@@ -19,7 +19,7 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         ? value : throw new InvalidOperationException($"Missing Repractice:{key}");
 
     private async Task<HttpResponseMessage> CallAsync(string service, string path, object? body, CancellationToken ct,
-        bool writeLayout = false, bool streamResponse = false)
+        bool writeLayout = false)
     {
         using var client = clients.CreateClient("practice");
         using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post,
@@ -30,7 +30,7 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         else if (service == "Catalog") request.Headers.Add("X-Worksheet-Reader", Required("CatalogKey"));
         else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Required(service + "Key"));
         var response = await client.SendAsync(request,
-            streamResponse ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, ct);
+            HttpCompletionOption.ResponseContentRead, ct);
         if (response.IsSuccessStatusCode) return response;
         response.Dispose();
         throw new HttpRequestException("Repractice dependency rejected the request.");
@@ -88,36 +88,28 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
     public static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     public static string FileKey(Guid id) => $"repractice/{id:N}.pdf";
 
-    public async Task<byte[]> PhotoAsync(Paper paper, Guid part, CancellationToken ct)
+    public async Task<byte[]> ReadImageAsync(string key, CancellationToken ct)
     {
-        using var response = await CallAsync("Student", $"/api/oss/repractice/{paper.Id}/{paper.StudentId}/{part}", null, ct);
+        using var response = await photos.OpenAsync(key, ct);
+        response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
+    private static string PhotoKey(Paper paper, Guid part) =>
+        HomeworkImages.Prefix(paper.Id, paper.StudentId) + $"{part:N}.jpg";
+
+    public Task<byte[]> PhotoAsync(Paper paper, Guid part, CancellationToken ct) =>
+        ReadImageAsync(PhotoKey(paper, part), ct);
+
     public Task<HttpResponseMessage> OpenPhotoAsync(Paper paper, Guid part, CancellationToken ct) =>
-        CallAsync("Student", $"/api/oss/repractice/{paper.Id}/{paper.StudentId}/{part}", null, ct,
-            streamResponse: true);
+        photos.OpenAsync(PhotoKey(paper, part), ct);
 
-    public async Task RemoveAsync(JsonElement body, CancellationToken ct)
-    {
-        using var response = await CallAsync("Student", "/api/oss/homework-images/delete", body, ct);
-    }
+    public Task RemoveAsync(JsonElement body, CancellationToken ct) =>
+        photos.DeleteAsync(body.GetProperty("homeworkId").GetGuid(), body.GetProperty("studentId").GetString()!,
+            body.GetProperty("imagePaths").Deserialize<string[]>()!, ct);
 
-    public async Task<Guid> PromoteAsync(Paper paper, byte[] image, CancellationToken ct)
-    {
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(image);
-        file.Headers.ContentType = new("image/jpeg");
-        form.Add(file, "file", "upload.jpg");
-        using var staged = await CallAsync("Student", "/api/oss/stage-image", form, ct);
-        var path = (await staged.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("data").GetProperty("stagingPath").GetString()!;
-        var part = Guid.ParseExact(path.Split('/')[^2], "N");
-        using var result = await CallAsync("Student", "/api/oss/homework-images/promote",
-            new { homeworkId = paper.Id, paper.StudentId, partIds = new[] { part.ToString("N") } }, ct);
-        var paths = (await result.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("data").GetProperty("imagePaths");
-        if (paths[0].GetString() != $"uploads/homework/{paper.Id}/{paper.StudentId}/{part:N}.jpg") throw new InvalidDataException();
-        return part;
-    }
+    public Task<Guid> PromoteAsync(Paper paper, byte[] image, CancellationToken ct) =>
+        photos.SaveAsync(paper.Id, paper.StudentId, image, ct);
 
     public async Task<Dictionary<int,string>> ImagesAsync(byte[] pdf, IEnumerable<int> requested,
         CancellationToken ct, bool preview = false)

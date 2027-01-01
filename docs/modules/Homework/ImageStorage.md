@@ -1,0 +1,11 @@
+# Homework image storage
+
+Use the existing private Worksheets storage endpoint and bucket. Grant read and write for uploads/staging/, uploads/homework/ and uploads/homework_assignments/ including thumbnail keys. Use a random shared HomeworkImages__Key of at least 32 characters on Exercita and both portal APIs. Keep port 5009 private. The gateway authorizes access to a learner and assignment before submitting part IDs. The service requires X-Homework-Images for all private image operations.
+
+The /api/oss group accepts POST stage-image (multipart file, 15 MiB maximum), POST homework-images/promote and homework-assignment-images/promote (homeworkId, studentId and up to nine partIds), POST homework-images/delete (submission compensation with imagePaths), and GET homework-image-content (objectPath and optional size). Originals retain their keys and bytes. Only canonical submission and attachment keys are readable. Re-practice writes directly to the private bucket. Cleanup uses the existing durable assignment and practice workers.
+
+## Cutover
+
+Fence homework writers, snapshot PostgreSQL and back up source objects. Inventory every original, attachment, annotation source, daily image, practice return, pending deletion and derivative. Copy the three prefixes from learner storage without overwriting conflicting content. Verify SHA-256 with a second read. For each daily reference to uploads/staging/{part}/upload.jpg also copy to uploads/homework/{homework}/{student}/{part}.jpg with matching variants. Stop on missing references. Retain source copies. The initializer normalizes legacy JSONB string or array columns to text and substitutes these permanent keys in order. Repeated startup leaves permanent keys unchanged. No identifiers, grading fields or annotation documents change.
+
+Switch Exercita, both portal APIs, then Studia. Check row digests, ordered daily lists, every required read, upload retries, teacher attachments, cross-owner rejection and re-practice. Before reversing the switch fence writes and restore Studia routes, copy back new files and check every digest. The previous Exercita reads permanent daily paths. Restore a backup only on an isolated target and reconcile any subsequent writes.

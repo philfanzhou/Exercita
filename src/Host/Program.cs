@@ -1,3 +1,4 @@
+using Exercita.Host;
 using Exercita.Host.PhotoReviews;
 using System.Data.Common;
 using Exercita.Host.Worksheets;
@@ -23,7 +24,6 @@ var consulRuntimeState = ExercitaConsulRuntimeState.Instance;
 // HTTP listen port is hardcoded to 5009 (not configurable via Endpoints:Http).
 // host port mapping is controlled by start.sh: -p ${Port}:5009.
 const int httpPort = 5009;
-const int studentServiceTimeoutSeconds = 10;
 const string defaultPostgreSqlPort = "5432";
 
 // 16 MiB admits a 10 MiB practice answer photo carried as base64 JSON (~13.3 MiB) plus its envelope.
@@ -58,11 +58,10 @@ builder.Services.AddScoped<IHomeworkProcessLogRepository, HomeworkProcessLogRepo
 builder.Services.AddScoped<IHomeworkDailySubmissionRepository, HomeworkDailySubmissionRepository>();
 builder.Services.AddScoped<IHomeworkAnnotationRepository, HomeworkAnnotationRepository>();
 builder.Services.AddScoped<IHomeworkAttachmentRepository, HomeworkAttachmentRepository>();
-builder.Services.AddHttpClient<IHomeworkImageCleaner, HomeworkImageCleaner>(client =>
-{
-    client.BaseAddress = new Uri((builder.Configuration["StudentService:Url"] ?? "http://localhost:5005").TrimEnd('/') + "/");
-    client.Timeout = TimeSpan.FromSeconds(studentServiceTimeoutSeconds);
-}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddSingleton<HomeworkImages>();
+builder.Services.AddSingleton<IHomeworkPhotos>(services => services.GetRequiredService<HomeworkImages>());
+builder.Services.AddSingleton<IAssignmentDeletion>(services => services.GetRequiredService<HomeworkImages>());
+builder.Services.AddScoped<IHomeworkImageCleaner, HomeworkImageCleaner>();
 builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<HomeworkDomainService>();
@@ -109,6 +108,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapNormalHttpEndpoints(ReviewRoutes.ConsistentReviewAsync);
+app.MapHomeworkImages();
 app.MapWorksheets();
 app.MapPractice();
 app.MapHomeworkReview();

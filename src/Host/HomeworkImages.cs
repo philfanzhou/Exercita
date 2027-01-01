@@ -1,0 +1,185 @@
+using System.Net;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Exercita.Database;
+using Exercita.Host.Worksheets;
+
+namespace Exercita.Host;
+
+public interface IHomeworkPhotos
+{
+    Task<HttpResponseMessage> OpenAsync(string key, CancellationToken ct);
+    Task<Guid> SaveAsync(Guid homework, string student, byte[] photo, CancellationToken ct);
+    Task DeleteAsync(Guid homework, string student, string[] paths, CancellationToken ct);
+}
+
+public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer renderer,
+    ILogger<HomeworkImages> logger) : IHomeworkPhotos, IAssignmentDeletion
+{
+    internal const int MaxBytes = 15 * 1024 * 1024;
+    private static readonly string[] Sizes = ["thumbnail", "small", "medium"];
+    private IAmazonS3 Client => files.Client;
+    private string Bucket => files.Bucket;
+    private static string Stage(Guid id) => $"uploads/staging/{id:N}/upload.jpg";
+    public static string Prefix(Guid homework, string student, bool assignment = false)
+    {
+        if (homework == Guid.Empty || !Guid.TryParse(student, out var owner) || owner == Guid.Empty)
+            throw new ArgumentException("Missing homework or student identity.");
+        return $"uploads/{(assignment ? "homework_assignments" : "homework")}/{homework:D}/{owner:D}/";
+    }
+
+    public static bool Valid(string? path)
+    {
+        if (path == null || path.Length > 160) return false;
+        var parts = path.Split('/');
+        return parts is ["uploads", "homework" or "homework_assignments", var homework, var student, var image]
+            && Guid.TryParseExact(homework, "D", out var h) && h != Guid.Empty && h.ToString("D") == homework
+            && Guid.TryParseExact(student, "D", out var s) && s != Guid.Empty && s.ToString("D") == student
+            && image.Length == 36 && Guid.TryParseExact(image[..32], "N", out var p) && p != Guid.Empty
+            && $"{p:N}.jpg" == image;
+    }
+
+    private async Task<bool> ExistsAsync(string key, CancellationToken ct)
+    {
+        try { await Client.GetObjectMetadataAsync(Bucket, key, ct); return true; }
+        catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound) { return false; }
+    }
+
+    private async Task WriteAsync(string key, Stream input, string type, CancellationToken ct)
+    {
+        await Client.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = Bucket, Key = key, InputStream = input, ContentType = type,
+            UseChunkEncoding = false, AutoCloseStream = false
+        }, ct);
+    }
+
+    public async Task<string> StageAsync(IFormFile file, CancellationToken ct)
+    {
+        var key = Stage(Guid.NewGuid());
+        await using var input = file.OpenReadStream();
+        await WriteAsync(key, input, file.ContentType, ct);
+        return key;
+    }
+
+    public async Task<Guid> SaveAsync(Guid homework, string student, byte[] photo, CancellationToken ct)
+    {
+        var part = Guid.NewGuid();
+        using var input = new MemoryStream(photo, false);
+        await WriteAsync(Prefix(homework, student) + $"{part:N}.jpg", input, "image/jpeg", ct);
+        return part;
+    }
+
+    // Part IDs are random, single-use upload capabilities. A retry must never replace a final object.
+    public async Task<string[]?> PromoteAsync(Guid homework, string student, Guid[] parts, bool assignment, CancellationToken ct)
+    {
+        var prefix = Prefix(homework, student, assignment);
+        var keys = parts.Select(p => prefix + $"{p:N}.jpg").ToArray();
+        var missing = new List<int>();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (await ExistsAsync(keys[i], ct)) continue;
+            if (!await ExistsAsync(Stage(parts[i]), ct)) return null;
+            missing.Add(i);
+        }
+        foreach (var i in missing)
+        {
+            await Client.CopyObjectAsync(new CopyObjectRequest
+            {
+                SourceBucket = Bucket, DestinationBucket = Bucket,
+                SourceKey = Stage(parts[i]), DestinationKey = keys[i]
+            }, ct);
+        }
+        // Leave the immutable copies available for a retry after a partial failure.
+        if (!assignment)
+            foreach (var i in missing) await files.DeleteAsync(Stage(parts[i]), ct);
+        return keys;
+    }
+
+    public async Task<HttpResponseMessage> OpenAsync(string key, CancellationToken ct)
+    {
+        if (!Valid(key)) throw new InvalidDataException("Invalid homework image.");
+        var result = await Client.GetObjectAsync(Bucket, key, ct);
+        if (result.Headers.ContentLength is <= 0 or > MaxBytes)
+        {
+            result.Dispose();
+            throw new InvalidDataException("Invalid image length.");
+        }
+        return new PhotoResponse(result);
+    }
+
+    private sealed class PhotoResponse : HttpResponseMessage
+    {
+        private readonly GetObjectResponse source;
+        public PhotoResponse(GetObjectResponse response)
+        {
+            source = response;
+            Content = new StreamContent(source.ResponseStream);
+            Content.Headers.ContentLength = source.Headers.ContentLength;
+            Content.Headers.ContentType = new("image/jpeg");
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) source.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    private static string Variant(string key, string size) => $"{key[..^4]}_{size}.jpg";
+
+    public async Task<IResult> ReadAsync(string key, string? size, HttpContext http, CancellationToken ct)
+    {
+        if (!Valid(key)) return Results.NotFound();
+        if (!await ExistsAsync(key, ct)) return Results.NotFound();
+        var path = key;
+        if (size != null && Sizes.Contains(size))
+        {
+            var variant = Variant(key, size);
+            try
+            {
+                if (!await ExistsAsync(variant, ct))
+                {
+                    using var original = await OpenAsync(key, ct);
+                    var bytes = await original.Content.ReadAsByteArrayAsync(ct);
+                    var width = size == "thumbnail" ? 200 : size == "small" ? 400 : 800;
+                    using var resized = new MemoryStream(await renderer.RunAsync(new { action = "thumbnail", bytes, width }, ct));
+                    await WriteAsync(variant, resized, "image/jpeg", ct);
+                }
+                path = variant;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogWarning("Serving original after thumbnail failure ({Failure})", ex.GetType().Name);
+            }
+        }
+        http.Response.Headers.CacheControl = "private, no-store";
+        return Results.Stream(async output =>
+        {
+            using var source = await Client.GetObjectAsync(Bucket, path, ct);
+            await source.ResponseStream.CopyToAsync(output, ct);
+        }, "image/jpeg");
+    }
+
+    public Task DeleteAsync(Guid homework, string student, string[] paths, CancellationToken ct) =>
+        DeleteFilesAsync(homework, student, paths, false, ct);
+
+    public Task DeleteAttachmentsAsync(Guid homework, string student, string[] paths, CancellationToken ct) =>
+        DeleteFilesAsync(homework, student, paths, true, ct);
+
+    private async Task DeleteFilesAsync(Guid homework, string student, string[] paths, bool assignment, CancellationToken ct)
+    {
+        var prefix = Prefix(homework, student, assignment);
+        if (paths.Any(path => !Valid(path) || !path.StartsWith(prefix, StringComparison.Ordinal)))
+            throw new InvalidDataException("Invalid image scope.");
+        foreach (var path in paths)
+        {
+            var keys = new List<string> { path };
+            if (assignment) keys.Add(Stage(Guid.ParseExact(Path.GetFileNameWithoutExtension(path), "N")));
+            foreach (var key in keys)
+            {
+                foreach (var size in Sizes) await files.DeleteAsync(Variant(key, size), ct);
+                await files.DeleteAsync(key, ct);
+            }
+        }
+    }
+}

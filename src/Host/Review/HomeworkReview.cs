@@ -183,7 +183,6 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
             var material = new Material(homework.Title ?? "Homework", homework.Subject, paths.Select(path =>
                 new Source(path, null, previous.GetValueOrDefault(path)?.EditToken,
                     previous.GetValueOrDefault(path)?.DocumentJson)).ToArray(), version);
-            using var client = clients.CreateClient("review-images");
             async Task<IResult> SaveMarking(Preview[] rendered, Validation validation)
             {
                 var taskRow = await CheckSubmissionAsync(scope, version, rendered, ct);
@@ -195,8 +194,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
                 return result;
             }
             return await MarkingAsync(scope, operation, material, Fingerprint(new { snapshot, attachments }),
-                pos => client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
-                    Uri.EscapeDataString(paths[pos - 1]), ct), SaveMarking, null, ct, homework, detail, attachments);
+                pos => practice.ReadImageAsync(paths[pos - 1], ct), SaveMarking, null, ct, homework, detail, attachments);
         }
         if (operation == "context")
         {
@@ -220,11 +218,9 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
         if (snapshot != input.Snapshot) throw new ReviewConflict("Submission changed. Reload review context.");
         if (operation is "page" or "preview" or "prepare")
         {
-            using var client = clients.CreateClient("review-images");
             return await ProcessPageAsync(operation, input, snapshot, saved, bindings,
                 paths.Select(path => previous.GetValueOrDefault(path)?.DocumentJson).ToArray(),
-                position => client.GetByteArrayAsync("/api/oss/homework-image-content?objectPath=" +
-                    Uri.EscapeDataString(paths[position - 1]), ct), ct);
+                position => practice.ReadImageAsync(paths[position - 1], ct), ct);
         }
         if (operation == "validate")
         {

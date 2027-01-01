@@ -9,6 +9,8 @@ public class WorksheetFiles : IDisposable
 {
     private readonly AmazonS3Client client;
     private readonly string bucket;
+    internal IAmazonS3 Client => client;
+    internal string Bucket => bucket;
     private readonly SemaphoreSlim? downloads;
 
     public WorksheetFiles(IConfiguration config)

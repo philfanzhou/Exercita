@@ -86,7 +86,7 @@ public class PracticePhotoStreamTests
                 values["Repractice:PhotoCopyTimeoutSeconds"] = timeoutSeconds.Value.ToString(CultureInfo.InvariantCulture);
             var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
             var renderer = new WorksheetRenderer(config);
-            var providers = new PracticeProviders(handler, config, renderer);
+            var providers = new PracticeProviders(handler, config, renderer, new PhotoFixture(handler));
             var services = new ServiceCollection().AddLogging().BuildServiceProvider();
             var cache = new MemoryCache(new MemoryCacheOptions());
             var api = new PracticeApi(db, providers, renderer, services, cache);
