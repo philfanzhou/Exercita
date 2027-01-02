@@ -37,7 +37,7 @@ Use the existing envelope with UUIDs for actor, student and grant. Supply one au
 | Operation | Request body beyond kind and id | Response |
 | --- | --- | --- |
 | marking-list | Optional subject, offset, pendingOnly and homework-only submittedOn (UTC+8 date) | items and next offset, using existing source filters |
-| marking-context | None | Snapshot, student, subject, title, instructions, submission comments, grading scheme, ordered pages, authorized attachments, known practice items and current result or null |
+| marking-context | None | Snapshot, student, subject, title, instructions, submission comments, grading scheme, ordered pages（重练的补充照片带 `extra: true`，可以承载任一印刷题的作答）, authorized attachments, known practice items and current result or null |
 | marking-page | snapshot and sourceId from pages or an image attachment ID | Original base64 image, width, height and separate marks |
 | marking-submit | snapshot, requestId, questions, optional comment, gradeValue or deferGrade, optional existing work ticket | verified, replayed, requestId, latest snapshot and result, pendingSync |
 | marking-pending | Optional material id, offset, subject and includeIncomplete | items containing the whole question, kind, id, snapshot, studentId, subject, pages and attachments. Follow next even on empty pages because pagination counts source submissions |

@@ -85,6 +85,49 @@ public class PracticeTests
         Assert.Equal(expected, new Result([new("a", "", a), new("b", "", b)], [], "", "", "", "").Outcome);
 
     [Fact]
+    public void ReturnNeedsAsManyPhotosAsPagesAndTakesExtraSheets()
+    {
+        static Photo Shot(string digest) => new(Guid.NewGuid(), digest);
+        var first = new Item(Guid.NewGuid(), 1, [], new(1, 1));
+        var last = new Item(Guid.NewGuid(), 2, [], new(3, 3));
+        var paper = new Paper { Locators = ["a", "b", "c"], Items = [first, last] };
+        paper.AddExtra(Shot("sheet"));
+        paper.Place(1, Shot("one"));
+        // The printed page takes its own number and the sheet moves on.
+        Assert.Equal("one", paper.Pages[1].Digest);
+        Assert.Equal("sheet", paper.Pages[2].Digest);
+        Assert.Throws<PracticeConflict>(() => paper.Submit());
+
+        paper.AddExtra(Shot("unread page"));
+        paper.Submit();
+        Assert.Equal([1, 2, 3], paper.Pages.Keys.Order());
+        Assert.True(paper.Covers(first, 2));
+        Assert.True(paper.Covers(last, 3));
+        Assert.False(paper.Covers(last, 1));
+
+        paper.Place(3, Shot("three"));
+        Assert.Equal(["one", "sheet", "three", "unread page"], paper.Pages.OrderBy(p => p.Key).Select(p => p.Value.Digest));
+        Assert.Equal("three", paper.Place(3, Shot("again"))!.Digest);
+        Assert.Equal("sheet", paper.Remove(2)!.Digest);
+        Assert.Equal(["one", "unread page", "again"], paper.Pages.OrderBy(p => p.Key).Select(p => p.Value.Digest));
+        Assert.True(paper.Returned);
+        Assert.Null(paper.Remove(9));
+        paper.Remove(1);
+        Assert.Throws<PracticeConflict>(() => paper.Submit());
+        Assert.Throws<PracticeConflict>(() => paper.Place(4, Shot("other")));
+    }
+
+    [Fact]
+    public void ExtraSheetsAreLimited()
+    {
+        var paper = new Paper { Locators = ["a"] };
+        for (var i = 0; i < ExtraLimit; i++) paper.AddExtra(new(Guid.NewGuid(), $"{i}"));
+        Assert.Throws<PracticeConflict>(() => paper.AddExtra(new(Guid.NewGuid(), "over")));
+        paper.Place(1, new(Guid.NewGuid(), "page"));
+        Assert.Equal(ExtraLimit + 1, paper.Pages.Count);
+    }
+
+    [Fact]
     public void OneConfirmationAndReopeningUseSubmissionOrder()
     {
         var id = Guid.NewGuid();

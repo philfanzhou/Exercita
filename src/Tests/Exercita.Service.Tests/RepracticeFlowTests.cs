@@ -31,6 +31,7 @@ public class RepracticeFlowTests
         private readonly Guid first = Guid.NewGuid(), second = Guid.NewGuid();
         public bool Withdrawn;
         public List<LayoutEdit> LayoutAttempts { get; } = [];
+        public List<(int Page, string Paper, string Photo)[]> Assessed { get; } = [];
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -58,8 +59,11 @@ public class RepracticeFlowTests
             Assert.EndsWith("/assess", path);
             Assert.Equal(2, body.GetProperty("history").GetArrayLength());
             Assert.StartsWith("data:image/jpeg", body.GetProperty("pages")[0].GetProperty("paper").GetString());
+            var pages = body.GetProperty("pages").EnumerateArray().Select(p => (p.GetProperty("page").GetInt32(),
+                p.GetProperty("paper").GetString()!, p.GetProperty("photo").GetString()!)).ToArray();
+            Assessed.Add(pages);
             return Json(new { runId = body.GetProperty("runId"), itemId = question, version = body.GetProperty("version"),
-                parts = new[] { new Part("1", "3", "wrong") }, crops = Array.Empty<Crop>(),
+                parts = new[] { new Part("1", "3", "wrong") }, crops = new[] { new Crop(pages[^1].Item1, .1, .1, .2, .2) },
                 answer = "4", solution = "2+2=4", cause = "addition", trend = "recurring" });
         }
     }
@@ -207,7 +211,24 @@ public class RepracticeFlowTests
             var pdf = await files.ReadAsync(PracticeProviders.FileKey(id), default);
             var page = await services.GetRequiredService<WorksheetRenderer>().RunAsync(new { action = "pages", pdf, pages = new[] { 1 } }, default);
             var photo = Convert.FromBase64String(JsonSerializer.Deserialize<string[]>(page)![0].Split(',')[1]);
-            var upload = await Call(learner, "upload", new() { Id = id, Version = before, Photo = photo });
+            // Blank sheets carry no page code: an added sheet, and one uploaded by mistake.
+            async Task<byte[]> Sheet(int width) => await services.GetRequiredService<WorksheetRenderer>().RunAsync(
+                new { action = "thumbnail", bytes = photo, width }, default);
+            var sheet = await Sheet(60);
+            var upload = await Call(learner, "upload", new() { Id = id, Version = before, Photo = sheet });
+            Assert.True(upload.GetProperty("needsPage").GetBoolean());
+            async Task<JsonElement> Send(Input input) => upload = await Call(learner, "upload", input);
+            int Version() => upload.GetProperty("version").GetInt32();
+            before = (await Call(learner, "detail", new() { Id = id })).GetProperty("summary").GetProperty("version").GetInt32();
+            await Send(new() { Id = id, Version = before, Photo = sheet, Extra = true });
+            await Send(new() { Id = id, Version = Version(), Photo = photo, Extra = true });
+            await Send(new() { Id = id, Version = Version(), Photo = await Sheet(70), Extra = true });
+            var photos = (await Call(learner, "detail", new() { Id = id })).GetProperty("photos").EnumerateArray()
+                .Select(p => (p.GetProperty("page").GetInt32(), p.GetProperty("extra").GetBoolean())).ToArray();
+            Assert.Equal([(1, false), (2, true), (3, true)], photos);
+            await Call(actor, "remove-photo", new() { Id = id, Version = Version(), Page = 3 }, 403);
+            await Call(learner, "remove-photo", new() { Id = id, Version = Version(), Page = 9 }, 404);
+            upload = await Call(learner, "remove-photo", new() { Id = id, Version = Version(), Page = 3 });
             var submitted = await Call(learner, "submit", new() { Id = id, Version = upload.GetProperty("version").GetInt32() });
             Assert.True((await Call(other, "detail", new() { Id = id })).GetProperty("summary").GetProperty("todo").GetBoolean());
             await Call(other, "grade", new() { Id = id, Version = submitted.GetProperty("version").GetInt32() });
@@ -225,6 +246,11 @@ public class RepracticeFlowTests
             await using (var check = database.Context())
                 Assert.False(await check.PracticeDocuments.AnyAsync(x => x.Kind == "layout"));
             Assert.Equal(Review, task.GetProperty("state").GetString());
+            // The added sheet is graded beside the page the question is printed on.
+            var graded = partners.Assessed[0];
+            Assert.Equal([1, 2], graded.Select(p => p.Page));
+            Assert.Equal(graded[0].Paper, graded[1].Paper);
+            Assert.NotEqual(graded[0].Photo, graded[1].Photo);
             var confirm = new Input { Id = id, Version = task.GetProperty("version").GetInt32() };
             var result = await Call(other, "confirm", confirm);
             await Call(learner, "confirm", confirm);

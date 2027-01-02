@@ -39,6 +39,7 @@ public sealed partial class PracticeApi
         if (doc == null) return Results.NotFound();
         var paper = doc.Read<Paper>();
         if (op == "detail") return Ok(new { summary = Summary(doc, paper), pages = paper.Pages.Keys,
+            photos = paper.Pages.OrderBy(p => p.Key).Select(p => new { page = p.Key, id = p.Value.Part, p.Value.Extra }),
             paper.Items, paper.Confirmer });
         if (op == "file")
         {
@@ -84,13 +85,15 @@ public sealed partial class PracticeApi
                 var scan = prefetchedScan ?? await renderer.RunAsync(new { action = "scan", photo = bytes }, token, quick: true);
                 var url = JsonSerializer.Deserialize<JsonElement>(scan).GetProperty("url").GetString();
                 var slot = url == null ? input.Page : Array.FindIndex(paper.Locators, x => providers.Link(x) == url)+1;
-                if (url == null && slot == 0) return Ok(new { needsPage = true });
-                Require(slot > 0 && slot <= paper.PageCount, "二维码与本次作业不匹配");
+                if (url == null && slot == 0 && !input.Extra) return Ok(new { needsPage = true });
+                Require(url == null && slot == 0 || slot > 0 && slot <= paper.PageCount, "二维码与本次作业不匹配");
                 var digest = Digest(bytes);
                 var uploadDigest = Digest(input.Photo ?? bytes);
                 Require(!paper.Pages.Any(x => (x.Value.UploadDigest ?? x.Value.Digest) == uploadDigest), "此照片已经上传");
-                if (paper.Pages.ContainsKey(slot) && (!input.Replace || input.Page != slot))
+                var taken = paper.Pages.TryGetValue(slot, out var current) && !current.Extra;
+                if (taken && (input.Page != slot || !input.Replace && !input.Extra))
                     return Ok(new { duplicatePage = slot });
+                var extra = slot == 0 || taken && !input.Replace;
                 Guid part;
                 if (preparedPhoto is { } ready)
                 {
@@ -99,9 +102,16 @@ public sealed partial class PracticeApi
                         throw new InvalidDataException();
                 }
                 else part = await providers.PromoteAsync(paper, bytes, token);
-                if (paper.Pages.TryGetValue(slot, out var replaced)) ScheduleDelete(paper, replaced.Part);
-                paper.Pages[slot] = new Photo(part, digest, uploadDigest);
+                var photo = new Photo(part, digest, uploadDigest);
+                if (extra) paper.AddExtra(photo);
+                else if (paper.Place(slot, photo) is { } replaced) ScheduleDelete(paper, replaced.Part);
                 if (paper.SubmittedAt != null) paper.Submit();
+                break;
+            case "remove-photo":
+                if (scope.Teacher || !paper.CanUpload) return Forbidden();
+                if (paper.Remove(input.Page) is not { } dropped) return Results.NotFound();
+                if (paper.SubmittedAt != null) paper.Submit();
+                ScheduleDelete(paper, dropped.Part);
                 break;
             case "submit":
                 if (scope.Teacher || paper.State != Pending) return Forbidden();

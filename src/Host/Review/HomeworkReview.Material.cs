@@ -7,7 +7,7 @@ namespace Exercita.Host.PhotoReviews;
 
 public sealed partial class HomeworkReview
 {
-    private sealed record Source(string Key, string? Digest, Guid? EditToken, string? Document);
+    private sealed record Source(string Key, string? Digest, Guid? EditToken, string? Document, bool Extra = false);
     private sealed record Material(string Title, int? Subject, Source[] Pages, string Revision, string? QuestionId = null);
 
     private static string Fingerprint(object data) =>
@@ -119,7 +119,7 @@ public sealed partial class HomeworkReview
                 gradingType = "CommentOnly", state = paper?.State,
                 items = paper?.Items.Select(i => new { i.Id, i.Number, i.Region }),
                 reviewPolicy = new { version = "review-2", coverage = "coverage-1", visual = VisualReading.Version },
-                pages = material.Pages.Select((p,i) => new { position = i+1, p.EditToken,
+                pages = material.Pages.Select((p,i) => new { position = i+1, p.EditToken, extra = p.Extra,
                     reusable = saved[i] != null, complete = saved[i]?.Complete, coverageStatus = saved[i]?.CoverageStatus })
             });
         if (snapshot != input.Snapshot) throw new ReviewConflict("Source changed. Reload context.");

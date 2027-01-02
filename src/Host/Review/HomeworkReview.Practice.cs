@@ -36,15 +36,14 @@ public sealed partial class HomeworkReview
         if (doc == null) return Results.NotFound();
         var paper = doc.Read<Practice.Paper>();
         if (paper.Id != doc.Id || paper.StudentId != doc.StudentId || paper.Subject != doc.Subject ||
-            paper.State != doc.State || paper.PageCount != paper.Pages.Count ||
-            !Enumerable.Range(1,paper.PageCount).All(paper.Pages.ContainsKey)) throw new ReviewConflict("Incomplete practice paper.");
+            paper.State != doc.State || !paper.Returned) throw new ReviewConflict("Incomplete practice paper.");
         var prior = await db.HomeworkAnnotations.IgnoreQueryFilters().Where(a => a.HomeworkId == input.Id)
             .ToDictionaryAsync(a => a.SourceImagePath, ct);
         var sources = paper.Pages.OrderBy(p => p.Key).Select(p =>
         {
             var key = $"uploads/homework/{paper.Id}/{paper.StudentId}/{p.Value.Part:N}.jpg";
             var annotation = prior.GetValueOrDefault(key);
-            return new Source(key, p.Value.Digest, annotation?.EditToken, annotation?.DocumentJson);
+            return new Source(key, p.Value.Digest, annotation?.EditToken, annotation?.DocumentJson, p.Value.Extra);
         }).ToArray();
         var material = new Material(paper.Title, doc.Subject, sources, Fingerprint(new
         {
@@ -64,7 +63,7 @@ public sealed partial class HomeworkReview
             var work = await CheckSubmissionAsync(scope, material.Revision, pages, ct);
             if (work != null && ReviewWork.ReviewQueueStore.Target(work).Question is Guid question &&
                 !paper.Items.Any(i => i.Id == question && pages.Any(p => !p.Keep &&
-                    p.Position >= i.Region.Start && p.Position <= i.Region.End)))
+                    paper.Covers(i, p.Position))))
                 throw new ReviewConflict("The disputed practice item was not revised.");
             ApplyResults(paper, pages);
             if (validation.Comment.Length > 0) paper.Comment = validation.Comment;
@@ -74,7 +73,7 @@ public sealed partial class HomeworkReview
             if (work != null && input.Work?.Adopt == true && paper.State == Practice.Review)
             {
                 paper.AutoAccepted = paper.Items.Where(i => i.Result?.Outcome is "correct" or "wrong" or "blank" &&
-                    pages.Where(p => p.Position >= i.Region.Start && p.Position <= i.Region.End)
+                    pages.Where(p => paper.Covers(i, p.Position))
                         .All(p => p.CoverageStatus != "pending" && p.Complete)).Select(i => i.Id).ToArray();
                 if (paper.AutoAccepted.Length == paper.Items.Count) paper.Confirm("agent:" + scope.Actor);
             }
@@ -126,7 +125,7 @@ public sealed partial class HomeworkReview
             void Add(Reading r, string judgement, string? correction, string? reason, string? hint)
             {
                 var item = paper.Items.SingleOrDefault(i => i.Number.ToString() == r.Question);
-                if (item == null || page.Position < item.Region.Start || page.Position > item.Region.End)
+                if (item == null || !paper.Covers(item, page.Position))
                     throw new ReviewConflict("Use the printed practice number within the assigned page range.");
                 mapped.Add((item, page.Position, r, judgement switch
                 {
@@ -146,7 +145,7 @@ public sealed partial class HomeworkReview
             var rows = mapped.Where(t => t.Item == item).ToArray();
             if (rows.Length == 0 || rows.DistinctBy(r => r.Reading.Ref).Count() != rows.Length)
                 throw new ReviewConflict($"Missing or repeated response for practice item {item.Number}.");
-            if (item.Result != null && pages.All(p => p.Keep || p.Position < item.Region.Start || p.Position > item.Region.End))
+            if (item.Result != null && pages.All(p => p.Keep || !paper.Covers(item, p.Position)))
                 continue;
             static string Join(IEnumerable<string?> values) => string.Join(" / ", values.OfType<string>().Distinct());
             var result = new Practice.Result(rows.Select(r => new Practice.Part(r.Reading.Ref, r.Reading.Answer ?? "", r.Verdict)).ToArray(),

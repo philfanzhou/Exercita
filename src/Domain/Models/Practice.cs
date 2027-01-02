@@ -5,7 +5,7 @@ public static class Practice
     public const string Kind = "MistakeRepractice";
     public const string Pending = "pending", Submitted = "submitted", Grading = "grading", Failed = "failed",
         Review = "review", Completed = "completed", Canceled = "canceled";
-    public const int Capacity = 100, PaperLimit = 20;
+    public const int Capacity = 100, PaperLimit = 20, ExtraLimit = 12;
     public record Source(Guid Id, string StudentId, int Subject, int Grade, string? QuestionId,
         DateTimeOffset CollectedAt, DateTimeOffset Revision, string? RootCause, Guid? ExamId = null, string? Statement = null)
     {
@@ -84,7 +84,11 @@ public static class Practice
     {
         public Result? Result { get; set; }
     }
-    public record Photo(Guid Part, string Digest, string? UploadDigest = null);
+    /// <summary>
+    /// One photo of a return. <c>Extra</c> marks a sheet without a recognized page code: added paper, or a
+    /// printed page whose code could not be read. Its work can belong to any question of the paper.
+    /// </summary>
+    public record Photo(Guid Part, string Digest, string? UploadDigest = null, bool Extra = false);
     public sealed class Paper
     {
         public Guid Id { get; init; }
@@ -114,10 +118,57 @@ public static class Practice
         public bool Open => State is not (Completed or Canceled);
         public bool CanUpload => State is Pending or Submitted or Failed;
         public int PageCount => Locators.Length;
+        /// <summary>At least as many photos as printed pages, numbered from 1 without gaps.</summary>
+        public bool Returned => PageCount > 0 && Pages.Count >= PageCount && Enumerable.Range(1, Pages.Count).All(Pages.ContainsKey);
+        /// <summary>Whether work for this question may be on the photo at this position.</summary>
+        public bool Covers(Item item, int position) => position >= item.Region.Start && position <= item.Region.End ||
+            Pages.TryGetValue(position, out var photo) && photo.Extra;
+
+        /// <summary>Stores a photo under its printed page and returns the one it replaces.</summary>
+        public Photo? Place(int page, Photo photo)
+        {
+            Require(page > 0 && page <= PageCount, "二维码与本次作业不匹配");
+            var extras = TakeExtras();
+            Pages.Remove(page, out var replaced);
+            Pages[page] = photo;
+            Number(extras);
+            return replaced;
+        }
+        public void AddExtra(Photo photo)
+        {
+            Require(Pages.Values.Count(p => p.Extra) < ExtraLimit,
+                $"补充照片最多 {ExtraLimit} 张，拍试卷时请保留页眉二维码");
+            Number([.. TakeExtras(), photo with { Extra = true }]);
+        }
+        public Photo? Remove(int position)
+        {
+            if (!Pages.Remove(position, out var removed)) return null;
+            Number(TakeExtras());
+            return removed;
+        }
+
+        // Printed pages keep their own number. Extra sheets take the free numbers in upload order, so a
+        // complete return has no gaps, whichever page was photographed first.
+        private Photo[] TakeExtras()
+        {
+            var extras = Pages.Where(p => p.Value.Extra).OrderBy(p => p.Key).ToArray();
+            foreach (var extra in extras) Pages.Remove(extra.Key);
+            return extras.Select(p => p.Value).ToArray();
+        }
+        private void Number(Photo[] extras)
+        {
+            var next = 1;
+            foreach (var photo in extras)
+            {
+                while (Pages.ContainsKey(next)) next++;
+                Pages[next] = photo;
+            }
+        }
 
         public void Submit()
         {
-            Require(CanUpload && PageCount > 0 && Enumerable.Range(1, PageCount).All(Pages.ContainsKey), "请上传完整答卷");
+            Require(CanUpload, "当前状态不能提交答卷");
+            Require(Returned, $"答卷照片不能少于试卷页数，至少需要 {PageCount} 张");
             SubmittedAt = DateTimeOffset.UtcNow;
             State = Submitted;
         }
