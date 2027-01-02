@@ -81,7 +81,8 @@ public sealed partial class PracticeApi
                 if (url == null && slot == 0) return Ok(new { needsPage = true });
                 Require(slot > 0 && slot <= paper.PageCount, "二维码与本次作业不匹配");
                 var digest = Digest(bytes);
-                Require(!paper.Pages.Any(x => x.Value.Digest == digest), "此照片已经上传");
+                var uploadDigest = Digest(input.Photo ?? bytes);
+                Require(!paper.Pages.Any(x => (x.Value.UploadDigest ?? x.Value.Digest) == uploadDigest), "此照片已经上传");
                 if (paper.Pages.ContainsKey(slot) && (!input.Replace || input.Page != slot))
                     return Ok(new { duplicatePage = slot });
                 Guid part;
@@ -93,7 +94,7 @@ public sealed partial class PracticeApi
                 }
                 else part = await providers.PromoteAsync(paper, bytes, token);
                 if (paper.Pages.TryGetValue(slot, out var replaced)) ScheduleDelete(paper, replaced.Part);
-                paper.Pages[slot] = new Photo(part, digest);
+                paper.Pages[slot] = new Photo(part, digest, uploadDigest);
                 if (paper.SubmittedAt != null) paper.Submit();
                 break;
             case "submit":

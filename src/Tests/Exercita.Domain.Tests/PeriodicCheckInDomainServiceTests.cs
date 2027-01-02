@@ -23,6 +23,8 @@ public class PeriodicCheckInDomainServiceTests
         _mockDetailRepo = new Mock<IHomeworkDetailRepository>();
         _mockLogRepo = new Mock<IHomeworkProcessLogRepository>();
         _mockDailySubRepo = new Mock<IHomeworkDailySubmissionRepository>();
+        _mockDailySubRepo.Setup(repo => repo.GetByHomeworkAndStudentAsync(It.IsAny<Guid>(), It.IsAny<Guid>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _mockUow = new Mock<IUnitOfWork>();
         _mockLogger = new Mock<ILogger<HomeworkDomainService>>();
 
@@ -241,6 +243,33 @@ public class PeriodicCheckInDomainServiceTests
         result.Status.Should().Be(SubmissionStatusConstants.Submitted);
         _mockDailySubRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkDailySubmissionModel>()), Times.Once);
         _mockHomeworkRepo.Verify(x => x.UpdateAsync(It.IsAny<HomeworkModel>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DailySubmitAsync_OnlyReorderingChangesTheSamePhotosAsync(bool reorder)
+    {
+        var id = Guid.NewGuid();
+        var student = Guid.NewGuid();
+        var today = UserToday();
+        var first = PromotedPath(id, student);
+        var second = PromotedPath(id, student);
+        var original = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var existing = new HomeworkDailySubmissionModel
+        {
+            HomeworkId = id, StudentId = student, SubDate = today, ImagePaths = [first, second],
+            Status = SubmissionStatusConstants.Submitted, SubmittedAt = original
+        };
+        SetupOpenCheckIn(id, student, existing);
+        List<string> images = reorder ? [second, first] : [first, second];
+
+        var result = await _service.DailySubmitAsync(id, student, today, images, 0);
+
+        result.ImagePaths.Should().Equal(images);
+        if (reorder) result.SubmittedAt.Should().BeAfter(original);
+        else result.SubmittedAt.Should().Be(original);
+        _mockDailySubRepo.Verify(x => x.UpdateAsync(existing), reorder ? Times.Once() : Times.Never());
     }
 
     [Fact]

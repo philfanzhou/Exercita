@@ -23,7 +23,8 @@ public partial class HomeworkDbContext
     {
         if (!Database.IsNpgsql()) return;
         _assignmentTransaction ??= await Database.BeginTransactionAsync(ct);
-        var key = $"daily:{homeworkId:D}:{studentId:D}:{subDate:yyyy-MM-dd}";
+        // The same photo must not enter two dates in concurrent submissions.
+        var key = $"daily:{homeworkId:D}:{studentId:D}";
         await Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
     }

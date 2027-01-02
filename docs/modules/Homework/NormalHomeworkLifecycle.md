@@ -5,6 +5,11 @@ removals and replacements use the complete latest ordered list. Preserve manual
 assessments, including changes made while automatic work is running.
 See [review dispatch](../review-signals.md).
 
+Resending only images already attached to a submitted or reviewed assignment
+returns success without changing the submission time, assessment or activity log.
+A changed nonblank comment or a new image still updates the submission.
+This retry check compares promoted image paths within the assignment.
+
 Normal assignment creators alone may edit or delete their own assignments; any submission prevents deletion. Managed-student teachers continue to share read, review, annotation and history access. See [assignment rules](./Homework.md#assignment-attachments-editing-and-deletion).
 
 - Normal 在 `Pending`、`Submitted` 和 `Reviewed` 状态都允许提交图片；首次提交将 `Pending` 更新为 `Submitted`，后续提交追加图片并保持当前状态和已有批阅结果。

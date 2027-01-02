@@ -91,6 +91,10 @@ public static class PeriodicCheckInEndpoints
                 id, request.StudentId, request.SubDate, request.ImagePaths, request.TimezoneOffsetMinutes, ct);
             return Results.Ok(new { success = true, data = submission });
         }
+        catch (DuplicatePhotoException ex)
+        {
+            return Results.Conflict(new { success = false, ex.ErrorCode, ex.Message, ex.Positions, ex.UsedOn });
+        }
         catch (HomeworkValidationException ex)
         {
             return MapDomainException(ex);

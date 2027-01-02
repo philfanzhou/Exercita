@@ -30,6 +30,8 @@ public class PeriodicCheckInEndpointsTests
         _mockDetailRepo = new Mock<IHomeworkDetailRepository>();
         _mockLogRepo = new Mock<IHomeworkProcessLogRepository>();
         _mockDailySubRepo = new Mock<IHomeworkDailySubmissionRepository>();
+        _mockDailySubRepo.Setup(repo => repo.GetByHomeworkAndStudentAsync(It.IsAny<Guid>(), It.IsAny<Guid>(),
+            It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _mockUow = new Mock<IUnitOfWork>();
         _mockLogger = new Mock<ILogger<HomeworkDomainService>>();
 

@@ -64,6 +64,7 @@ builder.Services.AddSingleton<IHomeworkPhotos>(services => services.GetRequiredS
 builder.Services.AddSingleton<IAssignmentDeletion>(services => services.GetRequiredService<HomeworkImages>());
 builder.Services.AddScoped<IHomeworkImageCleaner, HomeworkImageCleaner>();
 builder.Services.AddHostedService<Exercita.Host.HomeworkImageCleanupWorker>();
+builder.Services.AddScoped<IUploadDigests, UploadDigests>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<HomeworkDomainService>();
 
