@@ -53,6 +53,8 @@ A failure after submission keeps the batch ineligible. The detail and daily
 calendar expose failedPositions and imagesPending. Submit new parts for the
 reported positions in order, setting replaceFailed to those integers for normal
 homework (first nine at a time). A daily repair is limited to the current day.
+Resending a subset of the exact promoted parts already on that day replays
+the receipt. A new submission uses newly staged parts.
 Preserve the other paths and the original timestamp. Release only the failed
 reservations in the same transaction. Replay transient requests with their
 original part IDs. Direct practice

@@ -185,13 +185,18 @@ public partial class HomeworkDomainService
         var existing = await _dailySubmissions.GetAsync(homeworkId, studentId, subDate, cancellationToken);
 
         var days = await _dailySubmissions.GetByHomeworkAndStudentAsync(homeworkId, studentId, cancellationToken);
+        // A repair sends only new parts. Retrying those exact part IDs must not
+        // replace the full day with the repaired subset after the first commit.
+        var replayedParts = existing != null && imagePaths.Count > 0 &&
+            imagePaths.Count < existing.ImagePaths.Count &&
+            imagePaths.All(path => existing.ImagePaths.Contains(path, StringComparer.OrdinalIgnoreCase));
         imagePaths = await CheckPhotosAsync(imagePaths, existing?.ImagePaths ?? [],
             days.Where(day => day.SubDate != subDate && day.Status == SubmissionStatusConstants.Submitted).ToList(),
             cancellationToken);
         if (existing != null)
         {
             if (existing.Status == SubmissionStatusConstants.Submitted &&
-                existing.ImagePaths.SequenceEqual(imagePaths, StringComparer.OrdinalIgnoreCase))
+                (replayedParts || existing.ImagePaths.SequenceEqual(imagePaths, StringComparer.OrdinalIgnoreCase)))
             {
                 // Complete the lock transaction without writing a new submission.
                 await _unitOfWork.SaveChangesAsync(cancellationToken);

@@ -558,6 +558,28 @@ public class PeriodicCheckInDomainServiceTests
     }
 
     [Fact]
+    public async Task DailySubmitAsync_RetryCommittedRepair_KeepsUnchangedPageAndTime()
+    {
+        var homeworkId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var good = PromotedPath(homeworkId, studentId);
+        var replacement = PromotedPath(homeworkId, studentId);
+        var original = DateTimeOffset.UtcNow.AddMinutes(-15);
+        var existing = new HomeworkDailySubmissionModel
+        {
+            Id = Guid.NewGuid(), HomeworkId = homeworkId, StudentId = studentId, SubDate = UserToday(),
+            ImagePaths = [good, replacement], Status = SubmissionStatusConstants.Submitted, SubmittedAt = original,
+        };
+        SetupOpenCheckIn(homeworkId, studentId, existing);
+
+        var result = await _service.DailySubmitAsync(homeworkId, studentId, UserToday(), [replacement], 0);
+
+        result.ImagePaths.Should().Equal(good, replacement);
+        result.SubmittedAt.Should().Be(original);
+        _mockDailySubRepo.Verify(x => x.UpdateAsync(existing), Times.Never);
+    }
+
+    [Fact]
     public async Task DailySubmitAsync_SameDayOverwriteOfLegacyStagingRow_StoresPromotedPaths()
     {
         var homeworkId = Guid.NewGuid();
