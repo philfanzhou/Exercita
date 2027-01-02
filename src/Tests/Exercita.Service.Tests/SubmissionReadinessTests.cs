@@ -30,7 +30,12 @@ public sealed class SubmissionReadinessTests
         Assert.True(await HomeworkPromotion.BindAsync(source,part,path,default));
         Assert.Equal(new HomeworkPromotion.Preview("preview",true),await HomeworkPromotion.PreviewAsync(source,path,null,default));
         await fixture.SqlAsync("UPDATE image SET orientation_status='failed'");
-        Assert.False((await HomeworkPromotion.PreviewAsync(source,path,null,default))!.Pending);
+        var preview = await HomeworkPromotion.PreviewAsync(source,path,null,default);
+        Assert.True(preview!.Failed);
+        Assert.False(preview.Pending);
+        Assert.False(await HomeworkPromotion.BindAsync(source,part,path,default));
+        var receipts = new Exercita.Database.Repositories.UploadDigests(db);
+        Assert.True((await receipts.PendingAsync([path],default))[path]);
         db.Homeworks.Add(new HomeworkEntity { Id=id, StudentId=student, Status=2, Subject=5,
             TeacherId=Guid.NewGuid(), Title="Readiness", GradingType="CommentOnly" });
         var detail = new HomeworkDetailEntity { HomeworkId=id, ImagePaths=["one","two",path],

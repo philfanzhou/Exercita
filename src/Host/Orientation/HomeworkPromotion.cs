@@ -13,7 +13,7 @@ internal sealed class HomeworkPromotion(NpgsqlDataSource db, WorksheetFiles file
     {
         await using var cmd = source.CreateCommand("""
             WITH staged AS (SELECT image_id FROM image WHERE image_id=$1
-                AND orientation_status IN ('pending','processing','retry','complete','failed') FOR UPDATE)
+                AND orientation_status IN ('pending','processing','retry','complete') FOR UPDATE)
             INSERT INTO homework_image_promotion(path,part)
                 SELECT $2,image_id FROM staged ON CONFLICT(path) DO UPDATE SET part=excluded.part
                 WHERE homework_image_promotion.part=excluded.part RETURNING part
@@ -23,12 +23,12 @@ internal sealed class HomeworkPromotion(NpgsqlDataSource db, WorksheetFiles file
         return await cmd.ExecuteScalarAsync(ct) is Guid;
     }
 
-    internal sealed record Preview(string Key, bool Pending);
+    internal sealed record Preview(string Key, bool Pending, bool Failed = false);
 
     internal static async Task<Preview?> PreviewAsync(NpgsqlDataSource source, string path, Guid? staged, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
-            SELECT f.object_key,i.orientation_status NOT IN ('complete','failed')
+            SELECT f.object_key,i.orientation_status NOT IN ('complete','failed'),i.orientation_status='failed'
             FROM image i JOIN image_file f ON f.file_id=i.current_file_id AND f.image_id=i.image_id
             WHERE i.image_id=coalesce($1,(SELECT part FROM homework_image_promotion WHERE path=$2))
                 AND i.orientation_status NOT IN ('discarded','writing')
@@ -36,7 +36,7 @@ internal sealed class HomeworkPromotion(NpgsqlDataSource db, WorksheetFiles file
         cmd.Parameters.Add(new NpgsqlParameter<Guid?> { TypedValue=staged, NpgsqlDbType=NpgsqlTypes.NpgsqlDbType.Uuid });
         cmd.Parameters.AddWithValue(path);
         await using var row = await cmd.ExecuteReaderAsync(ct);
-        return await row.ReadAsync(ct) ? new Preview(row.GetString(0),row.GetBoolean(1)) : null;
+        return await row.ReadAsync(ct) ? new Preview(row.GetString(0),row.GetBoolean(1),row.GetBoolean(2)) : null;
     }
 
     internal static async Task ReconcileAsync(NpgsqlDataSource source, CancellationToken ct)

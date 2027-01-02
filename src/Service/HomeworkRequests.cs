@@ -40,6 +40,7 @@ public class UpdateHomeworkHttpRequest
 
 public class SubmitHomeworkHttpRequest
 {
+    public int[]? ReplaceFailed { get; set; }
     public string StudentId { get; set; } = string.Empty;
     public List<string>? ImagePaths { get; set; }
     public string? Comments { get; set; }

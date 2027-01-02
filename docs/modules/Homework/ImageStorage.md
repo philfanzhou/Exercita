@@ -46,8 +46,16 @@ current file with X-Image-Pending: 1 while processing. Never cache interim
 thumbnails. Promotion reserves each immutable destination in
 homework_image_promotion. The worker copies the completed revision, verifies
 length and SHA-256 from storage and only then releases the reservation.
-Reservations protect shared staged files from expiration. A failed part keeps
-the corresponding batch blocked. Reuse part IDs for retries. Direct practice
+Reservations protect shared staged files from expiration. Terminal failures reject
+promotion with HTTP 422 HOMEWORK_INVALID_PHOTO and one-based positions. Failed
+previews return 422. Recheck the submitted paths, including a repeated promotion.
+A failure after submission keeps the batch ineligible. The detail and daily
+calendar expose failedPositions and imagesPending. Submit new parts for the
+reported positions in order, setting replaceFailed to those integers for normal
+homework (first nine at a time). A daily repair is limited to the current day.
+Preserve the other paths and the original timestamp. Release only the failed
+reservations in the same transaction. Replay transient requests with their
+original part IDs. Direct practice
 saves wait for published bytes before recognition. Legacy permanent paths
 and staging receipts retain their existing reader. Drain pending copies and
 submission work before rollback. See [review dispatch](../review-signals.md).

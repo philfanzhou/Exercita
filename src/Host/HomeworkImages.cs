@@ -96,7 +96,11 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
         var sources = parts.Select(Stage).ToArray();
         for (var i = 0; i < keys.Length; i++)
         {
-            if (defer && orientation != null && await orientation.PreviewAsync(keys[i], null, ct) != null) continue;
+            if (defer && orientation != null && await orientation.PreviewAsync(keys[i], null, ct) is { } reserved)
+            {
+                if (reserved.Failed) throw new InvalidDataException();
+                continue;
+            }
             if (await ExistsAsync(keys[i], ct)) continue;
             if (defer && orientation != null && await orientation.BindAsync(parts[i],keys[i],ct)) continue;
             if (orientation != null)
@@ -164,6 +168,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
             var current = await orientation.PreviewAsync(key, staged ? Guid.ParseExact(key.Split('/')[2],"N") : null, ct);
             if (current != null)
             {
+                if (current.Failed) return Results.UnprocessableEntity(new { errorCode = "HOMEWORK_INVALID_PHOTO" });
                 key = current.Key;
                 staged = true; // Never cache a thumbnail of a temporary version.
                 if (current.Pending) http.Response.Headers["X-Image-Pending"] = "1";

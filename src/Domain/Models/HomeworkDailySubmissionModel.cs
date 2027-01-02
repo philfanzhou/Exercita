@@ -22,6 +22,8 @@ public class CalendarViewModel
 
 public class CalendarDayEntry
 {
+    public int[] FailedPositions { get; set; } = [];
+    public bool ImagesPending { get; set; }
     public DateOnly Date { get; set; }
     public string Status { get; set; } = SubmissionStatusConstants.Absent; // absent / submitted
     public int ImageCount { get; set; }
