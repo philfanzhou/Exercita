@@ -42,7 +42,7 @@ public class RepracticeFlowTests
                     question.ToString(), DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, "addition")) });
             if (path.EndsWith("/printable"))
                 return Json(new { success = true, data = new[] { new { id = question, question = Withdrawn ? null :
-                    new Question(question, 2, 6, "2+2=?", "plain", [], [], 40, "v1", LayoutRevision: 123) } } });
+                    new Question(question, 2, 6, "2+2=?", "plain", [], [], 40, "v1", LayoutRevision: 123, Grade: 6) } } });
             if (path.EndsWith("/questions/print-layout"))
             {
                 Assert.False(request.Headers.Contains("X-Worksheet-Reader"));

@@ -66,11 +66,11 @@ test('independent widths and proportional heights in the stem and options', asyn
       const [width, height, left, top] = measure(image, channel)
       assert.ok(Math.abs(width - expected) < 0.6, 'Printed width: ' + width)
       assert.ok(Math.abs(height - expected / 2) < 0.6, 'Printed height: ' + height)
-      if (practice && channel === 0) {
-        assert.ok(Math.abs(left + width - 196) < 0.6, 'Stem figure at right margin')
-        assert.ok(Math.abs(top - 27) < 0.6, 'Stem figure at first line')
+      if (channel === 0) {
+        assert.ok(Math.abs(left + width - 202) < 0.6, 'Stem figure at right margin')
+        assert.ok(Math.abs(top - 30) < 0.6, 'Stem figure at first line')
       } else {
-        assert.ok(left < 50, 'Keep option pictures and ordinary worksheets in place')
+        assert.ok(left < 50, 'Keep option pictures in place')
       }
     }
   }
@@ -96,7 +96,7 @@ test('one row of mixed choices uses the printed picture widths and reaches both 
   const [w1, h1, x1, y1] = measure(image, 0)
   const [w2, h2, x2, y2] = measure(image, 2)
   assert.ok(Math.abs(w1 - 36) < 0.6 && Math.abs(w2 - 21) < 0.6)
-  assert.ok(x1 > 21 && x1 < 30 && Math.abs(x2 + w2 - 196) < 0.6)
+  assert.ok(x1 > 19 && x1 < 26 && Math.abs(x2 + w2 - 202) < 0.6)
   assert.ok(Math.abs(y1 + h1 / 2 - y2 - h2 / 2) < 0.6)
 })
 
@@ -121,8 +121,8 @@ test('place a gallery figure beside the stem and a wide figure below it without 
   const rects = await Promise.all(urls.map(async url =>
     measure(await loadImage(Buffer.from(url.split(',')[1], 'base64')), 0)))
   const [side, below, inline] = rects
-  assert.ok(Math.abs(side[2] - 136) < 0.6 && Math.abs(side[3] - 27) < 0.6)
-  assert.ok(Math.abs(below[0] - 140) < 0.6 && Math.abs(below[2] - 35) < 0.6 && below[3] > 33)
+  assert.ok(Math.abs(side[2] - 142) < 0.6 && Math.abs(side[3] - 30) < 0.6)
+  assert.ok(Math.abs(below[0] - 140) < 0.6 && Math.abs(below[2] - 39) < 0.6 && below[3] > 36)
   assert.ok(inline[2] > 20 && inline[2] < 60, 'Preserve a reference inside a sentence')
 })
 

@@ -1,6 +1,6 @@
 // Runs in the isolated print page. Parse as inert XML and print only the active
 // vector layer, so neither the outer fallback aspect ratio nor CSS determines pagination.
-function prepareDiagrams(practice) {
+function prepareDiagrams(contentWidthMm) {
   const ns = 'http://www.w3.org/2000/svg'
   const widths = [40, 50, 60, 80, 100]
   const tags = new Set('svg g path circle rect line ellipse polyline polygon text tspan title desc'.split(' '))
@@ -54,8 +54,7 @@ function prepareDiagrams(practice) {
     const source = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.fromBase64(image.dataset.diagram))
     check(!source.includes('<!') && !source.includes('<?'))
     const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
-    const maxWidth = (practice ? 182 : 176) - (image.closest('li') ? 7 : 0)
-    const width = Math.min(Number(image.dataset.mm), maxWidth)
+    const width = Math.min(Number(image.dataset.mm), contentWidthMm)
     const layer = select(doc.documentElement, width)
     const [, , w, h] = box(layer)
     // An overly tall picture must shrink uniformly even when the browser caps its width.

@@ -1,5 +1,6 @@
 const { PDFDocument, PDFName } = require('pdf-lib')
 const { createCanvas, loadImage } = require('@napi-rs/canvas')
+const { layout } = require('./paper.cjs')
 const QRCode = require('qrcode')
 const jsQR = require('jsqr')
 const send = value => process.stdout.write(JSON.stringify(value))
@@ -68,7 +69,7 @@ exports.run = async input => {
       const png=await QRCode.toBuffer(input.urls[i],{width:480,margin:4,errorCorrectionLevel:'M'})
       const { x, top, size } = qrBox(page.getWidth())
       page.drawImage(await doc.embedPng(png), { x, y: page.getHeight() - top - size, width: size, height: size })
-      page.drawText(input.number,{x:40,y:18,size:9})
+      page.drawText(input.number,{x:layout.side * 72 / 25.4,y:18,size:8.5})
     }
     return process.stdout.write(Buffer.from(await doc.save()))
   }

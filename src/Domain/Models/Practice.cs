@@ -14,7 +14,7 @@ public static class Practice
     public record Picture(string Key, string Path, decimal PrintWidthMm);
     public record Question(Guid Id, int Subject, int Type, string Content, string ContentFormat, string[] Options,
         string[] PicturePaths, decimal AnswerSpaceMm, string UpdatedAt, Picture[]? Pictures = null,
-        long? LayoutRevision = null);
+        long? LayoutRevision = null, int? Grade = null);
     public record LayoutEdit(Guid Id, long LayoutRevision, decimal? AnswerSpaceMm, Dictionary<string, decimal> PictureWidthsMm);
     private static bool ValidWidth(string key, decimal width) =>
         key.Length == 64 && key.All(char.IsAsciiHexDigit) && width is >= 1 and <= 182;
