@@ -32,6 +32,8 @@ public class HomeworkViewResponse
 
 public class HomeworkDetailViewResponse
 {
+    public int[] FailedPositions { get; set; } = [];
+    public bool ImagesPending { get; set; }
     public List<string> ImagePaths { get; set; } = new();
     public string? Comments { get; set; }
     public string? AssignmentInstructions { get; set; }

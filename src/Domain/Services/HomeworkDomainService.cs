@@ -105,12 +105,19 @@ public partial class HomeworkDomainService
         if (homework == null) return (null, null);
 
         var detail = await _details.GetByHomeworkIdNoTrackingAsync(id, cancellationToken);
+        if (detail != null)
+        {
+            var states = await ReservationsAsync(detail.ImagePaths, cancellationToken);
+            detail.FailedPositions = Failures(detail.ImagePaths, states);
+            detail.ImagesPending = states.ContainsValue(false);
+        }
         return (homework, detail);
     }
 
     public async Task<bool> SubmitHomeworkAsync(Guid homeworkId, string studentId,
-        List<string>? imagePaths, string? comments, CancellationToken cancellationToken = default)
+        List<string>? imagePaths, string? comments, CancellationToken cancellationToken = default, int[]? replaceFailed = null)
     {
+        // The submit endpoint holds the homework row lock through the outer transaction.
         var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
         if (homework.StudentId != studentId) return false;
@@ -151,10 +158,24 @@ public partial class HomeworkDomainService
             normalizedPaths.All(path => detail.ImagePaths.Contains(path, StringComparer.OrdinalIgnoreCase)))
             return true;
 
-        var mergedPaths = detail.ImagePaths
-            .Concat(normalizedPaths)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var failed = Failures(detail.ImagePaths, await ReservationsAsync(detail.ImagePaths, cancellationToken));
+        var repairing = replaceFailed is { Length: > 0 };
+        var mergedPaths = detail.ImagePaths.ToList();
+        string[] retired = [];
+        if (repairing)
+        {
+            if (!failed.Take(9).SequenceEqual(replaceFailed!) || replaceFailed!.Length != normalizedPaths.Count ||
+                normalizedPaths.Any(p => detail.ImagePaths.Contains(p, StringComparer.OrdinalIgnoreCase)))
+                throw new HomeworkValidationException("HOMEWORK_PHOTOS_CHANGED", "待换图片已变化，请刷新作业");
+            retired = replaceFailed.Select(i => detail.ImagePaths[i - 1]).ToArray();
+            for (int i = 0; i < replaceFailed.Length; i++) mergedPaths[failed[i] - 1] = normalizedPaths[i];
+        }
+        else
+        {
+            if (failed.Length > 0 && normalizedPaths.Count > 0)
+                throw new HomeworkValidationException("HOMEWORK_INVALID_PHOTO", "请先更换无法处理的图片");
+            mergedPaths = mergedPaths.Concat(normalizedPaths).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
         if (mergedPaths.Count > MaxHomeworkImageCount)
             throw new HomeworkValidationException(
                 "HOMEWORK_INVALID_IMAGE_COUNT",
@@ -169,7 +190,7 @@ public partial class HomeworkDomainService
         detail.ImagePaths = mergedPaths;
         if (!string.IsNullOrWhiteSpace(comments))
             detail.SubmissionComments = comments.Trim();
-        detail.SubmittedAt = submittedAt;
+        if (!repairing && failed.Length == 0) detail.SubmittedAt = submittedAt;
         await _details.UpdateAsync(detail, cancellationToken);
 
         var processLog = new HomeworkProcessLogModel
@@ -186,6 +207,9 @@ public partial class HomeworkDomainService
 
         await _homework.UpdateAsync(homework, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        // The homework trigger can run before the detail trigger. Keep the old
+        // reservation until both writes have finished in the endpoint transaction.
+        if (retired.Length > 0) await _uploads!.ReleaseFailedAsync(retired, cancellationToken);
         return true;
     }
 

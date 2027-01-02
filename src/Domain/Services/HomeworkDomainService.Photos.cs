@@ -7,10 +7,16 @@ public partial class HomeworkDomainService
 {
     private readonly IUploadDigests? _uploads;
 
+    private async Task<Dictionary<string, bool>> ReservationsAsync(List<string> paths, CancellationToken ct) =>
+        _uploads == null ? [] : await _uploads.PendingAsync(paths.ToArray(), ct);
+
+    private static int[] Failures(List<string> paths, Dictionary<string, bool> states) =>
+        paths.Select((path, i) => states.GetValueOrDefault(path) ? i + 1 : 0).Where(i => i > 0).ToArray();
+
     private async Task CheckAttachmentsAsync(List<HomeworkAttachmentModel> attachments, CancellationToken ct)
     {
         var paths = attachments.Where(a => a.ImagePath != null).Select(a => a.ImagePath!).ToList();
-        if (paths.Count > 1) await CheckPhotosAsync(paths, [], null, ct);
+        if (paths.Count > 0) await CheckPhotosAsync(paths, [], null, ct);
     }
 
     // Inputs have passed ownership and path validation. A missing historical digest
@@ -21,6 +27,9 @@ public partial class HomeworkDomainService
         static Guid Part(string path) =>
             Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var part) ? part : Guid.Empty;
 
+        var invalid = Failures(incoming, await ReservationsAsync(incoming, ct));
+        if (invalid.Length > 0)
+            throw new HomeworkValidationException("HOMEWORK_INVALID_PHOTO", $"第 {string.Join("、", invalid)} 张图片无法处理，请换图");
         var other = history ?? [];
         var parts = incoming.Concat(current).Concat(other.SelectMany(d => d.ImagePaths))
             .Select(Part).Where(p => p != Guid.Empty).Distinct().ToArray();

@@ -137,6 +137,8 @@ public static class NormalHttpEndpoints
             Detail = detail != null ? new HomeworkDetailViewResponse
             {
                 ImagePaths = detail.ImagePaths,
+                FailedPositions = detail.FailedPositions,
+                ImagesPending = detail.ImagesPending,
                 Comments = detail.SubmissionComments ?? detail.Comments,
                 AssignmentInstructions = detail.AssignmentInstructions,
                 SubmissionComments = detail.SubmissionComments,
@@ -293,7 +295,7 @@ public static class NormalHttpEndpoints
                 id,
                 request.StudentId,
                 hasImages ? request.ImagePaths : null,
-                request.Comments, ct);
+                request.Comments, ct, request.ReplaceFailed);
 
             if (!success)
                 return HomeworkHttpResponse.NotFound("HOMEWORK_NOT_FOUND", "作业不存在或学生不匹配");

@@ -114,6 +114,7 @@ public partial class HomeworkDomainService
     {
         var submissions = await _dailySubmissions.GetByHomeworkAndStudentAsync(homework.Id, studentId, cancellationToken);
         var submissionMap = submissions.ToDictionary(s => s.SubDate);
+        var states = await ReservationsAsync(submissions.SelectMany(s => s.ImagePaths).ToList(), cancellationToken);
 
         var startDate = homework.StartDate ?? DateOnly.FromDateTime(DateTimeOffset.UtcNow.Date);
         var periodDays = homework.PeriodDays ?? 0;
@@ -130,6 +131,8 @@ public partial class HomeworkDomainService
                 entry.Status = sub.Status;
                 entry.ImageCount = sub.ImagePaths.Count;
                 entry.ImagePaths = new List<string>(sub.ImagePaths);
+                entry.FailedPositions = Failures(entry.ImagePaths, states);
+                entry.ImagesPending = entry.ImagePaths.Any(p => states.TryGetValue(p, out var failed) && !failed);
             }
             else
             {
@@ -182,21 +185,36 @@ public partial class HomeworkDomainService
         var existing = await _dailySubmissions.GetAsync(homeworkId, studentId, subDate, cancellationToken);
 
         var days = await _dailySubmissions.GetByHomeworkAndStudentAsync(homeworkId, studentId, cancellationToken);
+        // A repair sends only new parts. Retrying those exact part IDs must not
+        // replace the full day with the repaired subset after the first commit.
+        var replayedParts = existing != null && imagePaths.Count > 0 &&
+            imagePaths.Count < existing.ImagePaths.Count &&
+            imagePaths.All(path => existing.ImagePaths.Contains(path, StringComparer.OrdinalIgnoreCase));
         imagePaths = await CheckPhotosAsync(imagePaths, existing?.ImagePaths ?? [],
             days.Where(day => day.SubDate != subDate && day.Status == SubmissionStatusConstants.Submitted).ToList(),
             cancellationToken);
         if (existing != null)
         {
             if (existing.Status == SubmissionStatusConstants.Submitted &&
-                existing.ImagePaths.SequenceEqual(imagePaths, StringComparer.OrdinalIgnoreCase))
+                (replayedParts || existing.ImagePaths.SequenceEqual(imagePaths, StringComparer.OrdinalIgnoreCase)))
             {
                 // Complete the lock transaction without writing a new submission.
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 return existing;
             }
 
+            var failed = Failures(existing.ImagePaths, await ReservationsAsync(existing.ImagePaths, cancellationToken));
+            if (failed.Length == 0) existing.SubmittedAt = DateTimeOffset.UtcNow;
+            else
+            {
+                if (imagePaths.Count != failed.Length || imagePaths.Any(p => existing.ImagePaths.Contains(p)))
+                    throw new HomeworkValidationException("HOMEWORK_INVALID_PHOTO", $"请按原顺序更换第 {string.Join("、", failed)} 张图片");
+                await _uploads!.ReleaseFailedAsync(failed.Select(i => existing.ImagePaths[i - 1]).ToArray(), cancellationToken);
+                var repaired = existing.ImagePaths.ToList();
+                for (int i = 0; i < failed.Length; i++) repaired[failed[i] - 1] = imagePaths[i];
+                imagePaths = repaired;
+            }
             existing.ImagePaths = imagePaths;
-            existing.SubmittedAt = DateTimeOffset.UtcNow;
             existing.Status = SubmissionStatusConstants.Submitted;
             await _dailySubmissions.UpdateAsync(existing, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);

@@ -66,6 +66,12 @@ internal static class HomeworkImageRoutes
             batch.PartIds.Any(p => !Guid.TryParseExact(p, "N", out var id) || id == Guid.Empty))
             return Results.BadRequest();
         var parts = batch.PartIds.Select(x => Guid.ParseExact(x, "N")).Distinct().ToArray();
+        var invalid = await db.Database.SqlQuery<int>($"""
+            SELECT n::int AS "Value" FROM unnest({parts}) WITH ORDINALITY v(part,n)
+            JOIN image i ON i.image_id=v.part WHERE i.orientation_status='failed' ORDER BY n
+            """).ToArrayAsync(ct);
+        if (invalid.Length > 0)
+            return Results.UnprocessableEntity(new { success = false, errorCode = "HOMEWORK_INVALID_PHOTO", positions = invalid });
         var paths = await images.PromoteAsync(batch.HomeworkId, batch.StudentId.ToString(), parts, assignment, ct, defer: true);
         if (paths != null)
             await db.Database.ExecuteSqlInterpolatedAsync(

@@ -61,6 +61,8 @@ public class HomeworkModel
 
 public class HomeworkDetailModel
 {
+    public int[] FailedPositions { get; set; } = [];
+    public bool ImagesPending { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid HomeworkId { get; set; }
     public List<string> ImagePaths { get; set; } = new();
