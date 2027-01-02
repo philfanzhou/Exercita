@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Exercita.Database;
 using Exercita.Database.Entities;
 using Exercita.Host.Repractice;
@@ -131,15 +134,27 @@ public class RepracticeFlowTests
         {
             await init.Database.EnsureCreatedAsync();
             await init.Database.ExecuteSqlRawAsync(PracticeDocument.Schema);
+            // Production DatabaseInitializer also creates the shared review queue
+            // table queried by PracticeSelection when it looks for open disputes.
+            await init.Database.ExecuteSqlRawAsync(ReviewQueueSchema.Sql);
+        }
+        var s3Endpoint = Environment.GetEnvironmentVariable("PRACTICE_TEST_S3")!;
+        const string s3AccessKey = "minioadmin";
+        const string s3SecretKey = "minioadmin";
+        using (var s3 = new AmazonS3Client(new BasicAWSCredentials(s3AccessKey, s3SecretKey),
+            new AmazonS3Config { ServiceURL = s3Endpoint, ForcePathStyle = true }))
+        {
+            try { await s3.PutBucketAsync("practice"); }
+            catch (AmazonS3Exception error) when (error.ErrorCode is "BucketAlreadyOwnedByYou" or "BucketAlreadyExists") { }
         }
         var student = Guid.NewGuid().ToString();
         var q = Guid.NewGuid();
         using var partners = new Partners(student, q);
         var values = new Dictionary<string,string?> {
             ["Repractice:CatalogLayoutKey"] = new string('w', 32),
-            ["Worksheets:Storage:Endpoint"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_S3"),
-            ["Worksheets:Storage:Bucket"] = "practice", ["Worksheets:Storage:AccessKey"] = "S3RVER",
-            ["Worksheets:Storage:SecretKey"] = "S3RVER",
+            ["Worksheets:Storage:Endpoint"] = s3Endpoint,
+            ["Worksheets:Storage:Bucket"] = "practice", ["Worksheets:Storage:AccessKey"] = s3AccessKey,
+            ["Worksheets:Storage:SecretKey"] = s3SecretKey,
             ["Worksheets:RendererPath"] = Environment.GetEnvironmentVariable("PRACTICE_TEST_RENDERER")
         };
         foreach (var name in new[] { "Emenda","Student","Portal","Tutor","Catalog" })

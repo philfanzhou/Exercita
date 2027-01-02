@@ -132,8 +132,20 @@ jobs:
           npm ci --omit=dev --prefix src/Host/renderer
           node src/Host/renderer/node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
 
-      - name: Install disposable S3 storage dependency
-        run: npm ci --prefix tests/ci/s3
+      # 可销毁的真实 S3 兼容存储；凭据与 RepracticeFlowTests 使用的本地测试凭据一致。
+      - name: Start disposable MinIO storage
+        run: |
+          docker run -d --name exercita-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
+          for attempt in {1..60}; do
+            if curl -fs http://127.0.0.1:9000/minio/health/live > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs exercita-minio >&2
+          exit 1
 
       - name: Restore dependencies
         run: dotnet restore src/Exercita.sln
@@ -151,18 +163,6 @@ jobs:
           set -euo pipefail
           reports="$GITHUB_WORKSPACE/.test-reports/core-integration"
           mkdir -p "$reports"
-          node tests/ci/s3/start.cjs "$RUNNER_TEMP/s3rver-data" > "$RUNNER_TEMP/s3rver.log" 2>&1 &
-          s3_pid=$!
-          trap 'kill "$s3_pid" 2>/dev/null || true' EXIT
-          ready=0
-          for attempt in {1..30}; do
-            if curl -s -o /dev/null http://127.0.0.1:9000/; then ready=1; break; fi
-            sleep 1
-          done
-          if [[ "$ready" != 1 ]]; then
-            cat "$RUNNER_TEMP/s3rver.log" >&2
-            exit 1
-          fi
           dotnet test src/Tests/Exercita.Service.Tests/Exercita.Service.Tests.csproj --configuration Release --no-build --filter "Suite=CoreIntegration" --logger "trx;LogFileName=core-service.trx" --results-directory "$reports"
 
       - name: Record core integration test run provenance
@@ -180,6 +180,10 @@ jobs:
           path: .test-reports/core-integration
           if-no-files-found: error
           retention-days: 7
+
+      - name: Stop disposable MinIO storage
+        if: always()
+        run: docker rm --force exercita-minio > /dev/null 2>&1 || true
 
   test-report-gate:
     name: Verify test report completeness

@@ -74,7 +74,7 @@
 以下两条测试同时标注 `[Trait("Suite", "CoreIntegration")]`，除 PostgreSQL 外还依赖完整渲染器与 S3 兼容存储：
 
 - `PhotoReviewTests.ValidateEveryPhotoAndRollbackBeforePublishingAsync`：需要 `HOMEWORK_REFERENCE_TEST_CONNECTION` 与 `PRACTICE_TEST_RENDERER`（指向已安装依赖的 `src/Host/renderer` 目录；`render.cjs` 需要 Node、Playwright Chromium 与 CJK 字体）。测试使用 9 张真实渲染页面完成批阅、校验、回滚与修订；照片下载由测试内处理器提供，不访问真实 S3。
-- `RepracticeFlowTests.IndependentListsImmutablePaperQrReturnAndSharedReview`：还需要 `PRACTICE_TEST_S3`（带 scheme 的隔离 S3rver 端点，预建 `practice` 桶，默认凭据 `S3RVER` / `S3RVER`）。测试使用真实数据库、S3 桶、Chromium 渲染、QR 扫描与后台 worker，外部合作方 HTTP 响应由测试内处理器控制。
+- `RepracticeFlowTests.IndependentListsImmutablePaperQrReturnAndSharedReview`：还需要 `PRACTICE_TEST_S3`（带 scheme 的隔离 MinIO 端点，凭据 `minioadmin` / `minioadmin`，测试自动创建 `practice` 桶）。测试使用真实数据库、S3 桶、Chromium 渲染、QR 扫描与后台 worker，外部合作方 HTTP 响应由测试内处理器控制。
 
 本地复现（不要指向生产）：
 
@@ -82,8 +82,9 @@
 npm ci --omit=dev --prefix src/Host/renderer
 node src/Host/renderer/node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
 sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-core
-npm ci --prefix tests/ci/s3
-node tests/ci/s3/start.cjs "$PWD/.s3rver-data" &
+docker run -d --name exercita-minio -p 127.0.0.1:9000:9000 \
+  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+  pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
 export HOMEWORK_REFERENCE_TEST_CONNECTION='Host=127.0.0.1;Port=5432;Database=postgres;Username=postgres;Password=YOUR_TEST_PASSWORD'
 export PRACTICE_TEST_RENDERER="$PWD/src/Host/renderer"
 export PRACTICE_TEST_S3=http://127.0.0.1:9000
@@ -97,7 +98,7 @@ CI 将普通测试与依赖外部设施的核心专项分开执行，任何跳�
 | 任务 | 范围 | 产出 |
 |------|------|------|
 | `build-and-test` | `Suite!=CoreIntegration` 的 Domain 与 Service 测试（含 PostgreSQL 回归） | `test-reports-unit`：TRX 报告与 `--list-tests` 发现列表 |
-| `practice-integration` | PostgreSQL 15 服务容器、`tests/ci/s3` 启动的 S3rver 与 `practice` 桶、已安装依赖的渲染器与 Chromium、Noto CJK 字体，运行 `Suite=CoreIntegration` | `test-reports-core-integration`：核心专项 TRX 报告 |
+| `practice-integration` | PostgreSQL 15 服务容器、MinIO 容器（`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`，`minioadmin` / `minioadmin`，测试自动创建 `practice` 桶）、已安装依赖的渲染器与 Chromium、Noto CJK 字体，运行 `Suite=CoreIntegration` | `test-reports-core-integration`：核心专项 TRX 报告 |
 | `test-report-gate` | 下载全部分片报告，运行校验器自检与 `tests/ci/verify-test-reports.cjs` | 完整性校验结果 |
 
 `tests/ci/expected-tests.json` 独立声明分片、项目、最低通过数、必需核心测试、发现文件与允许跳过清单（当前为空）。`tests/ci/record-test-run.cjs` 记录提交、工作流运行、程序集与报告的 SHA-256。校验器依赖测试框架的 `--list-tests` 发现结果而非执行报告本身，检查：
