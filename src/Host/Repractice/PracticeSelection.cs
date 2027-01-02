@@ -168,10 +168,10 @@ public sealed partial class PracticeApi
                 {
                     var q = catalog[c.Id];
                     Require(!string.IsNullOrWhiteSpace(q.Content) || q.PicturePaths.Length > 0, "题目内容不完整");
-                    return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
+                    return new { q.Grade, q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
                         spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
                 }).ToArray();
-                plan = new(fingerprint, doc.Version, new { practice = true, draft.Title, questions });
+                plan = new(fingerprint, doc.Version, new { practice = true, input.Subject, draft.Title, questions });
                 return Ok(new { });
             }
             var rendered = finished.Value.Layout;
