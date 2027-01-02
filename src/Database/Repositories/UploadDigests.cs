@@ -7,8 +7,6 @@ public sealed class UploadDigests(HomeworkDbContext db) : IUploadDigests
 {
     private sealed record Reservation(string Path, bool Failed);
 
-    public Task LockAsync(Guid homework, CancellationToken ct) => db.LockAssignmentAsync(homework, ct);
-
     public async Task<Dictionary<string, bool>> PendingAsync(string[] paths, CancellationToken ct)
     {
         if (paths.Length == 0) return [];

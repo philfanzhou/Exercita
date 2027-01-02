@@ -117,7 +117,7 @@ public partial class HomeworkDomainService
     public async Task<bool> SubmitHomeworkAsync(Guid homeworkId, string studentId,
         List<string>? imagePaths, string? comments, CancellationToken cancellationToken = default, int[]? replaceFailed = null)
     {
-        if (_uploads != null) await _uploads.LockAsync(homeworkId, cancellationToken);
+        // The submit endpoint holds the homework row lock through the outer transaction.
         var homework = await _homework.GetByIdAsync(homeworkId, cancellationToken);
         if (homework == null) return false;
         if (homework.StudentId != studentId) return false;
