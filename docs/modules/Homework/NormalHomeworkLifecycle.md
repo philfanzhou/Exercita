@@ -31,7 +31,7 @@ Use revision mode with explicit changedPages, replaceExisting and confirmSummary
 - Exam, worksheet and confirmed mistake review uses Repractice__EmendaUrl and Repractice__EmendaKey plus an independent MaterialReview__Key shared only with Emenda (minimum 32 characters). Deploy Emenda schema 51 first. It verifies source revisions and original bytes when saving. Keep school scores, reports and admission separate.
 - Historical upload access uses StudentService__Url and is preview only.
 
-Exercise the photo review suite with HOMEWORK_REFERENCE_TEST_CONNECTION and PRACTICE_TEST_RENDERER. Run the renderer tests as well. Restore the gateway and engine together on rollback. Do not delete stored overlays.
+Exercise the photo review suite with HOMEWORK_REFERENCE_TEST_CONNECTION and PRACTICE_TEST_RENDERER. Run the renderer tests as well. 核心专项测试在 CI 的 `practice-integration` 任务中真实执行，并由 `test-report-gate` 校验未跳过；本地复现步骤见[测试规范](../../development/Testing.md)。 Restore the gateway and engine together on rollback. Do not delete stored overlays.
 
 Coordinates use upright image fractions. Touching edges do not overlap. A tall response such as a table on a landscape crop may exceed 45% of the image height if both dimensions fit within 45% of the long side and its height stays within 85% of the image. A real overlap with an error target still requires review. For adjacent correct responses the renderer first tries both gutters, then a small check fully contained within its own answer. It never uses this fallback for a cross.
 

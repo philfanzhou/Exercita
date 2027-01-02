@@ -137,6 +137,7 @@ public sealed class PhotoReviewTests
     }
 
     [ReviewFact]
+    [Trait("Suite", "CoreIntegration")]
     public async Task ValidateEveryPhotoAndRollbackBeforePublishingAsync()
     {
         await using var database = await PostgresDatabase.CreateAsync();
