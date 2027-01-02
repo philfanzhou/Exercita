@@ -61,10 +61,163 @@ jobs:
       - name: Build
         run: dotnet build src/Exercita.sln --configuration Release --no-restore
 
-      - name: Run all tests with PostgreSQL
+      # 普通任务只运行不依赖渲染器与 S3 的测试；核心专项测试由 practice-integration 真实执行。
+      - name: Run unit and PostgreSQL tests
         env:
           HOMEWORK_REFERENCE_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=exercita-ci
-        run: dotnet test src/Exercita.sln --configuration Release --no-build
+        run: |
+          set -euo pipefail
+          reports="$GITHUB_WORKSPACE/.test-reports/unit"
+          mkdir -p "$reports"
+          dotnet test src/Tests/Exercita.Domain.Tests/Exercita.Domain.Tests.csproj --configuration Release --no-build --filter "Suite!=CoreIntegration" --logger "trx;LogFileName=unit-domain.trx" --results-directory "$reports"
+          dotnet test src/Tests/Exercita.Service.Tests/Exercita.Service.Tests.csproj --configuration Release --no-build --filter "Suite!=CoreIntegration" --logger "trx;LogFileName=unit-service.trx" --results-directory "$reports"
+          dotnet test src/Tests/Exercita.Domain.Tests/Exercita.Domain.Tests.csproj --configuration Release --no-build --list-tests > "$reports/discovery-domain.txt"
+          dotnet test src/Tests/Exercita.Service.Tests/Exercita.Service.Tests.csproj --configuration Release --no-build --list-tests > "$reports/discovery-service.txt"
+
+      - name: Record unit test run provenance
+        if: always()
+        run: |
+          node tests/ci/record-test-run.cjs --shard unit --dir .test-reports/unit \
+            --report unit-domain.trx --report unit-service.trx \
+            --discovery discovery-domain.txt --discovery discovery-service.txt \
+            --assembly src/Tests/Exercita.Domain.Tests/bin/Release/net10.0/Exercita.Domain.Tests.dll \
+            --assembly src/Tests/Exercita.Service.Tests/bin/Release/net10.0/Exercita.Service.Tests.dll
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-unit
+          path: .test-reports/unit
+          if-no-files-found: error
+          retention-days: 7
+
+  # 真实执行依赖 PostgreSQL、S3 兼容存储与完整渲染器（含 Chromium 与 CJK 字体）的核心业务专项测试。
+  practice-integration:
+    name: Core integration tests (PostgreSQL, S3, renderer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: exercita-ci
+          POSTGRES_DB: exercita_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 2s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # 与 src/Host/Dockerfile 保持一致：相同依赖、Chromium headless shell 与 Noto CJK 字体。
+      - name: Install renderer dependencies, Chromium and fonts
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libatomic1 fonts-noto-cjk fonts-noto-core
+          npm ci --omit=dev --prefix src/Host/renderer
+          node src/Host/renderer/node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
+
+      - name: Install disposable S3 storage dependency
+        run: npm ci --prefix tests/ci/s3
+
+      - name: Restore dependencies
+        run: dotnet restore src/Exercita.sln
+
+      - name: Build
+        run: dotnet build src/Exercita.sln --configuration Release --no-restore
+
+      - name: Run core integration tests
+        env:
+          HOMEWORK_REFERENCE_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=postgres;Username=postgres;Password=exercita-ci
+          PRACTICE_TEST_RENDERER: ${{ github.workspace }}/src/Host/renderer
+          PRACTICE_TEST_S3: http://127.0.0.1:9000
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: |
+          set -euo pipefail
+          reports="$GITHUB_WORKSPACE/.test-reports/core-integration"
+          mkdir -p "$reports"
+          node tests/ci/s3/start.cjs "$RUNNER_TEMP/s3rver-data" > "$RUNNER_TEMP/s3rver.log" 2>&1 &
+          s3_pid=$!
+          trap 'kill "$s3_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in {1..30}; do
+            if curl -s -o /dev/null http://127.0.0.1:9000/; then ready=1; break; fi
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then
+            cat "$RUNNER_TEMP/s3rver.log" >&2
+            exit 1
+          fi
+          dotnet test src/Tests/Exercita.Service.Tests/Exercita.Service.Tests.csproj --configuration Release --no-build --filter "Suite=CoreIntegration" --logger "trx;LogFileName=core-service.trx" --results-directory "$reports"
+
+      - name: Record core integration test run provenance
+        if: always()
+        run: |
+          node tests/ci/record-test-run.cjs --shard core-integration --dir .test-reports/core-integration \
+            --report core-service.trx \
+            --assembly src/Tests/Exercita.Service.Tests/bin/Release/net10.0/Exercita.Service.Tests.dll
+
+      - name: Upload core integration test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-core-integration
+          path: .test-reports/core-integration
+          if-no-files-found: error
+          retention-days: 7
+
+  test-report-gate:
+    name: Verify test report completeness
+    needs: [build-and-test, practice-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Download unit test reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-reports-unit
+          path: .test-reports/unit
+
+      - name: Download core integration test reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-reports-core-integration
+          path: .test-reports/core-integration
+
+      - name: Run test report validator self-tests
+        run: node --test tests/ci/verify-test-reports.test.cjs
+
+      - name: Verify test report completeness
+        run: |
+          node tests/ci/verify-test-reports.cjs \
+            --manifest tests/ci/expected-tests.json \
+            --reports-dir .test-reports \
+            --expected-commit "${{ github.sha }}" \
+            --expected-run-id "${{ github.run_id }}"
 
   container-build:
     name: Container image build

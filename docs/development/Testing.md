@@ -9,7 +9,7 @@
 | 项目 | 路径 | 覆盖范围 |
 |------|------|---------|
 | `Exercita.Domain.Tests` | `src/Tests/Exercita.Domain.Tests/` | Domain 层 `HomeworkDomainService`（Normal 9 + PeriodicCheckIn 5 + CalculateScore + VocabularyPlan） |
-| `Exercita.Service.Tests` | `src/Tests/Exercita.Service.Tests/` | Service 层端点错误码映射（Normal / PeriodicCheckIn / VocabularyPlan）、仓储批次查询（EF InMemory）与可选 PostgreSQL 集成测试 |
+| `Exercita.Service.Tests` | `src/Tests/Exercita.Service.Tests/` | Service 层端点错误码映射（Normal / PeriodicCheckIn / VocabularyPlan）、仓储批次查询（EF InMemory）、PostgreSQL 集成测试与核心业务专项（渲染器 + S3） |
 
 ## 测试框架与依赖
 
@@ -61,12 +61,59 @@
 - 守卫：提交/批阅/批注返回 HOMEWORK_NOT_NORMAL，日历/每日提交/学生进度返回 HOMEWORK_NOT_PERIODIC，且不写数据
 - 删除沿用 Pending-only 规则
 
-## PostgreSQL 集成测试（可选，需真实实例）
+## PostgreSQL 集成测试（需真实实例）
 
 设置 `HOMEWORK_REFERENCE_TEST_CONNECTION`（指向可自由建库的管理连接串，PostgreSQL 15）后运行，未设置时自动跳过：
 
 - `RetiredStorageReferencePostgresTests`：启动删除早期版本遗留的 StorageReferences 快照表（ADR-0030 第 4 步），重复启动幂等。
 - `VocabularyPlanPostgresTests`：全新库补列与部分唯一索引（UX_homework_plan_id / UX_homework_operation_student）幂等创建、唯一约束生效与 NULL 豁免、旧库升级后结构与全新库一致且历史行 plan_id 为 NULL、同 planId 并发只成功一个（409）、同 operationId 并发只创建一组行、删除 homework 行后 planId 可重新布置。
+- `HomeworkAssignmentPostgresTests`、`HomeworkVisibilityTests`、`HomeworkListRangeTests`、`WorksheetCleanupTests` 中标注 `[PostgresFact]` 的用例：作业迁移、并发写入、清理队列、可见性过滤与分页统计。
+
+## 核心业务专项测试（PostgreSQL + 渲染器 + S3）
+
+以下两条测试同时标注 `[Trait("Suite", "CoreIntegration")]`，除 PostgreSQL 外还依赖完整渲染器与 S3 兼容存储：
+
+- `PhotoReviewTests.ValidateEveryPhotoAndRollbackBeforePublishingAsync`：需要 `HOMEWORK_REFERENCE_TEST_CONNECTION` 与 `PRACTICE_TEST_RENDERER`（指向已安装依赖的 `src/Host/renderer` 目录；`render.cjs` 需要 Node、Playwright Chromium 与 CJK 字体）。测试使用 9 张真实渲染页面完成批阅、校验、回滚与修订；照片下载由测试内处理器提供，不访问真实 S3。
+- `RepracticeFlowTests.IndependentListsImmutablePaperQrReturnAndSharedReview`：还需要 `PRACTICE_TEST_S3`（带 scheme 的隔离 S3rver 端点，预建 `practice` 桶，默认凭据 `S3RVER` / `S3RVER`）。测试使用真实数据库、S3 桶、Chromium 渲染、QR 扫描与后台 worker，外部合作方 HTTP 响应由测试内处理器控制。
+
+本地复现（不要指向生产）：
+
+```bash
+npm ci --omit=dev --prefix src/Host/renderer
+node src/Host/renderer/node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
+sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-core
+npm ci --prefix tests/ci/s3
+node tests/ci/s3/start.cjs "$PWD/.s3rver-data" &
+export HOMEWORK_REFERENCE_TEST_CONNECTION='Host=127.0.0.1;Port=5432;Database=postgres;Username=postgres;Password=YOUR_TEST_PASSWORD'
+export PRACTICE_TEST_RENDERER="$PWD/src/Host/renderer"
+export PRACTICE_TEST_S3=http://127.0.0.1:9000
+dotnet test src/Exercita.sln --configuration Release --filter "Suite=CoreIntegration"
+```
+
+## CI 验证边界与报告完整性校验
+
+CI 将普通测试与依赖外部设施的核心专项分开执行，任何跳过都会使流水线失败：
+
+| 任务 | 范围 | 产出 |
+|------|------|------|
+| `build-and-test` | `Suite!=CoreIntegration` 的 Domain 与 Service 测试（含 PostgreSQL 回归） | `test-reports-unit`：TRX 报告与 `--list-tests` 发现列表 |
+| `practice-integration` | PostgreSQL 15 服务容器、`tests/ci/s3` 启动的 S3rver 与 `practice` 桶、已安装依赖的渲染器与 Chromium、Noto CJK 字体，运行 `Suite=CoreIntegration` | `test-reports-core-integration`：核心专项 TRX 报告 |
+| `test-report-gate` | 下载全部分片报告，运行校验器自检与 `tests/ci/verify-test-reports.cjs` | 完整性校验结果 |
+
+`tests/ci/expected-tests.json` 独立声明分片、项目、最低通过数、必需核心测试、发现文件与允许跳过清单（当前为空）。`tests/ci/record-test-run.cjs` 记录提交、工作流运行、程序集与报告的 SHA-256。校验器依赖测试框架的 `--list-tests` 发现结果而非执行报告本身，检查：
+
+- 缺少分片，缺少、多余或重复的测试结果，发现与结果集合不一致；
+- 空报告、无测试执行、计数器与明细不一致、XML 损坏或校验和被篡改；
+- 任何失败或意外跳过；`requiredTests` 必须在其声明的分片通过，即使列入 `allowedSkips` 也不能代替执行；
+- 报告元数据的提交或工作流运行与当前不符（旧版本或旧构建产物）。
+
+`--list-tests` 对含委托参数的 Theory 只输出方法名，因此发现与结果按测试方法比对；TRX 中参数化用例的完整 `testName` 仍逐条校验，不会被误判为重复。新增测试会出现在发现列表并自动纳入校验：若未进入任何分片报告或发生跳过，门禁失败。
+
+校验器反例测试（临时目录与合成报告）通过以下命令运行，CI 门禁任务每次也会执行：
+
+```bash
+node --test tests/ci/verify-test-reports.test.cjs
+```
 
 ## 运行方式
 
@@ -74,6 +121,8 @@
 cd src
 dotnet test Exercita.sln --configuration Release
 ```
+
+未设置 `HOMEWORK_REFERENCE_TEST_CONNECTION`、`PRACTICE_TEST_RENDERER` 或 `PRACTICE_TEST_S3` 时，对应测试会在结果中显示为跳过；CI 通过 `test-report-gate` 将这些跳过判为失败，本地运行不会自动判失败。
 
 ## 约定
 

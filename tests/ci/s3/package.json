@@ -1,0 +1,9 @@
+{
+  "name": "exercita-ci-s3",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Disposable S3-compatible storage for Exercita CI core integration tests.",
+  "dependencies": {
+    "s3rver": "3.7.1"
+  }
+}

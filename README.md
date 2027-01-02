@@ -22,7 +22,7 @@ dotnet test src/Exercita.sln -c Release --no-build
 docker build -f src/Host/Dockerfile -t exercita:local .
 ```
 
-The PostgreSQL regression tests require `HOMEWORK_REFERENCE_TEST_CONNECTION` to point to a disposable PostgreSQL 15 instance with permission to create databases. CI sets this variable, runs both test projects and checks the built container's HTTP response.
+The PostgreSQL regression tests require `HOMEWORK_REFERENCE_TEST_CONNECTION` to point to a disposable PostgreSQL 15 instance with permission to create databases. The two core integration tests additionally require `PRACTICE_TEST_RENDERER` (installed `src/Host/renderer` dependencies, Chromium and Noto CJK fonts) and, for the re-practice flow, `PRACTICE_TEST_S3` (disposable S3rver endpoint with a `practice` bucket). CI runs ordinary tests and PostgreSQL regressions in `build-and-test`, runs the core tests with disposable PostgreSQL, S3rver and renderer in `practice-integration`, and lets `test-report-gate` reject any skipped, missing, duplicated, corrupted or stale test report before checking the built container's HTTP response. See [测试规范](docs/development/Testing.md) for the verification boundaries and local commands.
 
 ## Origin and compatibility
 

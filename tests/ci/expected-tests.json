@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "shards": {
+    "unit": {
+      "projects": ["Exercita.Domain.Tests", "Exercita.Service.Tests"],
+      "minimumExecuted": 265
+    },
+    "core-integration": {
+      "projects": ["Exercita.Service.Tests"],
+      "minimumExecuted": 2
+    }
+  },
+  "reports": [
+    { "shard": "unit", "file": "unit-domain.trx", "project": "Exercita.Domain.Tests" },
+    { "shard": "unit", "file": "unit-service.trx", "project": "Exercita.Service.Tests" },
+    { "shard": "core-integration", "file": "core-service.trx", "project": "Exercita.Service.Tests" }
+  ],
+  "discoveries": [
+    { "shard": "unit", "file": "discovery-domain.txt", "project": "Exercita.Domain.Tests" },
+    { "shard": "unit", "file": "discovery-service.txt", "project": "Exercita.Service.Tests" }
+  ],
+  "requiredTests": {
+    "core-integration": [
+      "Exercita.Service.Tests.PhotoReviewTests.ValidateEveryPhotoAndRollbackBeforePublishingAsync",
+      "Exercita.Service.Tests.RepracticeFlowTests.IndependentListsImmutablePaperQrReturnAndSharedReview"
+    ]
+  },
+  "allowedSkips": []
+}

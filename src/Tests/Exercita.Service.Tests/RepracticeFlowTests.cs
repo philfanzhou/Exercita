@@ -123,6 +123,7 @@ public class RepracticeFlowTests
     }
 
     [FlowFact]
+    [Trait("Suite", "CoreIntegration")]
     public async Task IndependentListsImmutablePaperQrReturnAndSharedReview()
     {
         await using var database = await PostgresDatabase.CreateAsync();
