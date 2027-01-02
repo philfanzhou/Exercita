@@ -186,7 +186,7 @@ public sealed class HomeworkImages(WorksheetFiles files, WorksheetRenderer rende
                     using var original = await OpenAsync(key, ct);
                     var bytes = await original.Content.ReadAsByteArrayAsync(ct);
                     var width = size == "thumbnail" ? 200 : size == "small" ? 400 : 800;
-                    using var resized = new MemoryStream(await renderer.RunAsync(new { action = "thumbnail", bytes, width }, ct));
+                    using var resized = new MemoryStream(await renderer.RunAsync(new { action = "thumbnail", bytes, width }, ct, quick: true));
                     await WriteAsync(variant, resized, "image/jpeg", ct);
                 }
                 path = variant;

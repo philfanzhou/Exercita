@@ -32,6 +32,12 @@ public class WorksheetFiles : IDisposable
             ContentType = "application/pdf", UseChunkEncoding = false }, ct);
     }
 
+    public async Task<bool> ExistsAsync(string key, CancellationToken ct)
+    {
+        try { await client.GetObjectMetadataAsync(bucket, key, ct); return true; }
+        catch (AmazonS3Exception e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+
     // Repractice must validate the complete file digest before rendering or returning it.
     public async Task<byte[]> ReadAsync(string key, CancellationToken ct)
     {

@@ -133,7 +133,7 @@ public class RepracticeFlowTests
         }
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config).AddMemoryCache()
-            .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>().AddSingleton<WorksheetFiles>()
+            .AddSingleton<IHttpClientFactory>(partners).AddSingleton<WorksheetRenderer>().AddSingleton<PracticePreviews>().AddSingleton<WorksheetFiles>()
             .AddScoped<PracticeApi>().AddScoped<Exercita.Host.IHomeworkPhotos, Exercita.Host.HomeworkImages>().AddLogging().AddScoped<PracticeProviders>().AddScoped(_ => database.Context()).BuildServiceProvider();
         Scope actor = new(student, Guid.NewGuid().ToString(), true, [2], new());
         var other = actor with { ActorId = Guid.NewGuid().ToString() };
@@ -154,7 +154,10 @@ public class RepracticeFlowTests
         var version = saved.GetProperty("version").GetInt32();
         var preview = await Call(actor, "preview", new() { Subject = 2, Version = version });
         var id = preview.GetProperty("id").GetGuid();
-        Assert.Equal(new[] { "count", "id" }, preview.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "count", "id", "questions" }, preview.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        var place = Assert.Single(preview.GetProperty("questions").EnumerateArray());
+        Assert.Equal((q, 1, 1), (place.GetProperty("id").GetGuid(), place.GetProperty("start").GetInt32(), place.GetProperty("end").GetInt32()));
+        Assert.Equal(id, (await Call(actor, "preview", new() { Subject = 2, Version = version })).GetProperty("id").GetGuid());
         Assert.Empty(partners.LayoutAttempts);
         var pagePreview = await Call(actor, "preview-page", new() { Id = id, Page = 1 });
         Assert.StartsWith("data:image/jpeg;base64,", pagePreview.GetProperty("image").GetString());

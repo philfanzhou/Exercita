@@ -12,7 +12,7 @@ The owner is learner plus student or teacher plus teacher ID, always partitioned
 | add | ids, optionally token set to recommend. Deduplicate, group and reject the entire operation above 100 per subject. |
 | save | subject, version, title, items with id, selected, spaceMm, breakBefore and optional pictureWidthsMm. Can only reorder, configure or remove existing entries. |
 | recommend | subject, groups, count, order and seen. Rank wrong, blank and new in that order. Exclude saved or open questions. |
-| preview / preview-page | subject and version create an expiring rendered PDF. Return only id and count. Use id and page to read a JPEG data URL. |
+| preview / preview-page | subject and version return a rendered PDF that expires after 24 hours: id, count and questions, each with its id and its first (start) and last (end) page. [Unchanged content reuses the stored preview](#preview-reuse-and-rendering-limits). Use id and page to read a JPEG data URL. |
 | publish | Preview id, subject, list version and optional teacher deadline. Return duplicates and a challenge on conflict. Repeat with override equal to that challenge to accept exactly that overlap. The preview id also identifies the published homework on replay. |
 | tasks / resolve | Empty body lists authorized summaries. A page token resolves to one authorized paper ID. |
 | detail / file / photo | id. Return current detail, official PDF bytes or the current JPEG for page. |
@@ -65,6 +65,23 @@ After commit, Exercita immediately tries POST `/internal/v1/worksheet-catalog/qu
 The image build runs `node --test /app/renderer/repractice.test.cjs /app/renderer/picture-widths.test.cjs` with the packaged Chromium. Run `node --test src/Host/renderer/repractice.test.cjs src/Host/renderer/picture-widths.test.cjs` locally with the matching browser. The tests measure printed stem and option pictures, font size and placement, check long titles and exact page ranges for answer spaces and manual breaks, compare the rasterized preview and official body, and verify divider removal, QR geometry and per-page scanning.
 
 For the PostgreSQL flow test set HOMEWORK_REFERENCE_TEST_CONNECTION to a disposable database admin connection, PRACTICE_TEST_RENDERER to the installed renderer directory and PRACTICE_TEST_S3 to an isolated S3rver endpoint with a practice bucket and its default test credentials. Run dotnet test src/Exercita.sln -c Release. The flow uses a real database, storage, Chromium, QR scanning and worker with controlled partner responses. Do not point it at production.
+
+## Preview reuse and rendering limits
+
+A preview is laid out once for each distinct content. The fingerprint covers the title, the selected questions in order with their print settings, and the catalog revisions. It leaves the list version out, so opening, reloading or saving a list again without a printable change returns the stored preview and extends it to 24 hours. Reuse also requires the same actor, an existing PDF, the installed renderer revision (a hash of the renderer scripts and lock file) and at least five minutes before expiry. Publication still checks the current list version, catalog and sources.
+
+Layout runs between two short transactions. Neither the learner's advisory lock nor a database connection is held while Chromium works, and the second transaction checks the list version again. Each list has at most one layout under way on an instance. Requests for the same content join it, and newer content cancels it; readers of the cancelled one receive 409. A reader who disconnects does not cancel the work, so a reload picks up the layout already started.
+
+Page images are drawn six at a time in one Node process and kept in memory for ten minutes after the last use. Concurrent requests for a page share the work.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `Worksheets:LayoutConcurrency` | 2 | Chromium layouts running at once, shared with teacher worksheets. |
+| `Worksheets:LayoutQueue` | 24 | Layouts that may wait. A full queue, or a wait over 30 seconds, answers 429 with `Retry-After`. |
+| `Worksheets:PageConcurrency` | 2 | Node-only jobs at once: page images, QR stamps, scans and photo thumbnails. Layouts never delay them. |
+| `Repractice:PreviewCacheMegabytes` | 64 | Memory limit for page images. |
+
+The limits apply per instance. The 60-second render limit starts when a job gets its slot. Logs record the duration of each layout and page batch.
 
 ## Direct native marking
 

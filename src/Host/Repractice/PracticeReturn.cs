@@ -24,10 +24,16 @@ public sealed partial class PracticeApi
             if (snap.Creator != scope.Actor || input.Page < 1 || input.Page > snap.Count) return Forbidden();
             var previewTag = new EntityTagHeaderValue($"\"{snap.Digest}-{input.Page}\"");
             if (IsNotModified(previewTag)) return NotModified(previewTag);
-            var pdf = await Files.ReadAsync(PreviewKey(input.Id), token);
-            Require(Digest(pdf) == snap.Digest, "预览已失效");
+            // Drawing is shared with other readers, so it must not use this request's scope or token.
+            var files = Files;
+            var image = await Previews.PageAsync(snap.Digest, input.Page, snap.Count, async () =>
+            {
+                var pdf = await files.ReadAsync(PreviewKey(preview.Id), CancellationToken.None);
+                Require(Digest(pdf) == snap.Digest, "预览已失效");
+                return pdf;
+            }, token);
             http?.Response.Headers.ETag = previewTag.ToString();
-            return Ok(new { image = (await providers.ImagesAsync(pdf, [input.Page], token, preview: true))[input.Page] });
+            return Ok(new { image });
         }
         var doc = await Papers.SingleOrDefaultAsync(x => x.Id == input.Id, token);
         if (doc == null) return Results.NotFound();
@@ -75,7 +81,7 @@ public sealed partial class PracticeApi
                 var bytes = preparedPhoto?.Bytes ?? input.Photo;
                 if (bytes == null || (preparedPhoto == null && (bytes.Length is <= 3 or > 10485760 || bytes[0] != 255 || bytes[1] != 216)))
                     return Results.BadRequest();
-                var scan = prefetchedScan ?? await renderer.RunAsync(new { action = "scan", photo = bytes }, token);
+                var scan = prefetchedScan ?? await renderer.RunAsync(new { action = "scan", photo = bytes }, token, quick: true);
                 var url = JsonSerializer.Deserialize<JsonElement>(scan).GetProperty("url").GetString();
                 var slot = url == null ? input.Page : Array.FindIndex(paper.Locators, x => providers.Link(x) == url)+1;
                 if (url == null && slot == 0) return Ok(new { needsPage = true });
