@@ -87,3 +87,10 @@ Assignment migration and submit/delete concurrency verification: [attachment sto
 `HomeworkVisibilityTests` checks direct queries and required homework joins against both EF InMemory and PostgreSQL. Details, annotations, daily submissions and process logs follow the parent homework filter. Soft-deleted homework and mistake re-practice stay outside ordinary queries. Explicit unfiltered reads still see the retained rows.
 
 The image smoke test verifies the HTTP response on port 5009 and fails on EF Core required-navigation filter warnings or a Kestrel address override.
+
+## 文档影响与验证
+
+- **判断影响。** 对照需求、实际改动和测试，沿[作业接口与生命周期](../README.md)追查状态变化、数据约束和调用方展示。行为、契约、数据结构、配置或验证方式变化时，在同一变更中更新对应权威文档和相关示例，其他位置仅引用。纯重构或补测试通常只需检查引用。
+- **检查导航。** 按用户操作或调用步骤查找入口。仅当导航遗漏或误导时更新相关索引或已有功能地图。跨仓未同步时指出受影响的仓库和入口。
+- **独立复核。** 按文档操作，用对应版本的测试或实际运行结果核实结论。状态变化要核对操作后的查询结果，涉及持久化时用隔离数据库复查。
+- **修复与复验。** 文档过期就修正。实现偏离已批准的约定时保留约定，在任务范围内修复缺陷，超出范围则报告。修复后复查引用并重跑相关验证，交付时简述判断依据、结果和未验证范围。
