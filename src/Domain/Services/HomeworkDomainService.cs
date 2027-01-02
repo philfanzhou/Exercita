@@ -161,12 +161,13 @@ public partial class HomeworkDomainService
         var failed = Failures(detail.ImagePaths, await ReservationsAsync(detail.ImagePaths, cancellationToken));
         var repairing = replaceFailed is { Length: > 0 };
         var mergedPaths = detail.ImagePaths.ToList();
+        string[] retired = [];
         if (repairing)
         {
             if (!failed.Take(9).SequenceEqual(replaceFailed!) || replaceFailed!.Length != normalizedPaths.Count ||
                 normalizedPaths.Any(p => detail.ImagePaths.Contains(p, StringComparer.OrdinalIgnoreCase)))
                 throw new HomeworkValidationException("HOMEWORK_PHOTOS_CHANGED", "待换图片已变化，请刷新作业");
-            await _uploads!.ReleaseFailedAsync(replaceFailed.Select(i => detail.ImagePaths[i - 1]).ToArray(), cancellationToken);
+            retired = replaceFailed.Select(i => detail.ImagePaths[i - 1]).ToArray();
             for (int i = 0; i < replaceFailed.Length; i++) mergedPaths[failed[i] - 1] = normalizedPaths[i];
         }
         else
@@ -206,6 +207,9 @@ public partial class HomeworkDomainService
 
         await _homework.UpdateAsync(homework, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        // The homework trigger can run before the detail trigger. Keep the old
+        // reservation until both writes have finished in the endpoint transaction.
+        if (retired.Length > 0) await _uploads!.ReleaseFailedAsync(retired, cancellationToken);
         return true;
     }
 
