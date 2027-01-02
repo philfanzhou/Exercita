@@ -13,7 +13,7 @@ public sealed partial class HomeworkReview
     internal static Guid Identity(params object[] components) =>
         new(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(components)).AsSpan(0, 16));
 
-    private sealed record ImageRef(Guid SourceId, int Position);
+    private sealed record ImageRef(Guid SourceId, int Position, bool Extra = false);
     private sealed record Attachment(Guid Id, string Kind, string? DisplayName, int SortOrder, string? Url);
     private sealed record SheetView(string Kind, Guid Id, Guid StudentId, int? Subject, string Title,
         string Snapshot, ImageRef[] Pages, Attachment[] Attachments, string? Instructions, string? SubmissionComments,
@@ -72,7 +72,7 @@ public sealed partial class HomeworkReview
         HomeworkAttachmentEntity[]? attachments = null)
     {
         var b = scope.Body;
-        var images = material.Pages.Select((p, i) => new ImageRef(Identity(scope.Student, b.Kind, b.Id, p.Key, i), i + 1)).ToArray();
+        var images = material.Pages.Select((p, i) => new ImageRef(Identity(scope.Student, b.Kind, b.Id, p.Key, i), i + 1, p.Extra)).ToArray();
         var pages = images.Select(p => p.SourceId).ToArray();
         var prior = material.Pages.Select(ReadPage).ToArray();
         var old = prior.OfType<MarkingPage>().SelectMany(p => p.Questions).ToArray();

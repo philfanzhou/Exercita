@@ -37,6 +37,8 @@ public sealed class Input
     public DateTimeOffset? Deadline { get; init; }
     public byte[]? Photo { get; init; }
     public bool Replace { get; init; }
+    /// <summary>Accept this photo without a page code, as an extra sheet of the return.</summary>
+    public bool Extra { get; init; }
     public Result? Edit { get; init; }
     public string? Override { get; init; }
     public string? Proposal { get; init; }

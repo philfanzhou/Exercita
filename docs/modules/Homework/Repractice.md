@@ -15,12 +15,22 @@ The owner is learner plus student or teacher plus teacher ID, always partitioned
 | preview / preview-page | subject and version return a rendered PDF that expires after 24 hours: id, count and questions, each with its id and its first (start) and last (end) page. [Unchanged content reuses the stored preview](#preview-reuse-and-rendering-limits). Use id and page to read a JPEG data URL. |
 | publish | Preview id, subject, list version and optional teacher deadline. Return duplicates and a challenge on conflict. Repeat with override equal to that challenge to accept exactly that overlap. The preview id also identifies the published homework on replay. |
 | tasks / resolve | Empty body lists authorized summaries. A page token resolves to one authorized paper ID. |
-| detail / file / photo | id. Return current detail, official PDF bytes or the current JPEG for page. |
+| detail / file / photo | id. Return current detail, official PDF bytes or the current JPEG for page. detail 的 `photos` 按位置列出每张照片的 `page`、`id` 和 `extra`，见[答卷照片](#答卷照片)。 |
 | history | itemId. Current confirmed results in descending submission order. |
-| upload | id, version and base64 JPEG photo. Repeat with page on needsPage. For duplicatePage require page and replace. A replacement after submission resubmits. |
+| upload | id, version and base64 JPEG photo. 带 `extra: true` 时，没有页码二维码的照片直接收为补充照片；不带时返回 needsPage，再用 page 重传。该页已有照片时返回 duplicatePage，用 page 加 `replace: true` 替换，或加 `extra: true` 两张都保留。A change after submission resubmits. |
+| remove-photo | id、version 和 page。删除该位置的照片，仅限学生端，且照片未锁定。已提交的答卷不能少于试卷页数。 |
 | submit / grade / confirm | id and version. Save the complete return, explicitly queue grading, or confirm a resolved review. A repeated confirmation returns the current summary. |
 | cancel / comment | id and version plus returnToList (default true) or teacher comment. Only the creator can cancel pending work. |
 | edit / reanalyze / adopt | id, version, itemId plus edit or proposal as applicable. Edit the current result. Reanalysis preserves parts and crops and returns a ten-minute proposal bound to actor and version. Use sticky routing for adoption across multiple instances. |
+
+## 答卷照片
+
+试卷页数是照片张数的下限。照片数不少于试卷页数时才能提交，因此学生可以加纸答题。
+
+- 识别到二维码的照片使用试卷页码。没有识别到的照片是补充照片（`extra`），按上传顺序占用最小的空位置。张数够了之后，位置从 1 开始连续，没有空缺。
+- 添加、替换或删除照片后，补充照片的位置可能改变。客户端用 `id` 识别照片，用当前的 `page` 读取。
+- 补充照片可能是加的纸，也可能是二维码拍不清的试卷页，上面的作答可以属于任何一题。批改每道题时，先送该题的试卷页，再送全部补充照片；补充照片缩到最长边 1800 像素，以免超过请求大小上限。
+- 一份答卷最多 12 张补充照片。
 
 ## Storage and recovery
 

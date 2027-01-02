@@ -128,13 +128,18 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         List<Paper> past, bool proposal, CancellationToken ct)
     {
         var pages = new List<object>();
-        for (int page = item.Region.Start; page <= item.Region.End; page++)
+        // The printed pages of the question come first. Every extra sheet follows with the page the question
+        // starts on, because its work can belong to any question.
+        foreach (var page in paper.Pages.Keys.Where(p => paper.Covers(item, p))
+            .OrderBy(p => p < item.Region.Start || p > item.Region.End).ThenBy(p => p))
         {
             var reference = paper.Pages[page];
             var photo = await PhotoAsync(paper, reference.Part, ct);
             if (Digest(photo) != reference.Digest) throw new InvalidDataException();
+            // Several full-size photos per question would exceed the request limit of the grader.
+            if (reference.Extra) photo = await renderer.RunAsync(new { action = "thumbnail", bytes = photo, width = 1800 }, ct, quick: true);
             var mime = ImageProcessing.InputFormats.Matches(photo,"image/png") ? "image/png" : "image/jpeg";
-            pages.Add(new { page, paper = clean[page], photo = $"data:{mime};base64," + Convert.ToBase64String(photo) });
+            pages.Add(new { page, paper = clean[page >= item.Region.Start && page <= item.Region.End ? page : item.Region.Start], photo = $"data:{mime};base64," + Convert.ToBase64String(photo) });
         }
         var sources = await SourcesAsync(paper.StudentId, [paper.Subject], ct, [item.Id]);
         var history = sources.Where(x => x.CollectedAt <= paper.SubmittedAt)
@@ -151,7 +156,7 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         string Field(string key) => json.GetProperty(key).GetString() ?? throw new InvalidDataException();
         var parts = proposal ? item.Result!.Parts : json.GetProperty("parts").Deserialize<Part[]>(JsonSerializerOptions.Web)!;
         var crops = proposal ? item.Result!.Crops : json.GetProperty("crops").Deserialize<Crop[]>(JsonSerializerOptions.Web)!;
-        if (parts.Length == 0 || crops.Any(b => b.Page < item.Region.Start || b.Page > item.Region.End ||
+        if (parts.Length == 0 || crops.Any(b => !paper.Covers(item, b.Page) ||
             b.X < 0 || b.Y < 0 || b.H <= 0 || b.W <= 0 || b.X+b.W > 1 || b.Y+b.H > 1)) throw new InvalidDataException();
         return new(parts, crops, Field("answer"), Field("solution"), Field("cause"), Field("trend"));
     }

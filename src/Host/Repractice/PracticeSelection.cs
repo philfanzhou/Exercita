@@ -101,7 +101,7 @@ public sealed partial class PracticeApi
             if (affected == null) continue;
             var issue = JsonSerializer.Deserialize<ReviewWork.Ticket>(dispute.Target, JsonSerializerOptions.Web)!;
             foreach (var item in affected.Items.Where(i => issue.Question.HasValue ? i.Id == issue.Question :
-                issue.Page == 0 || issue.Page >= i.Region.Start && issue.Page <= i.Region.End))
+                issue.Page == 0 || affected.Covers(i, issue.Page)))
                 affected.Disputed.Add(item.Id);
         }
         var stats = originals.ToDictionary(g => g.Key, g => Progress(g.Value, papers, g.Key));
