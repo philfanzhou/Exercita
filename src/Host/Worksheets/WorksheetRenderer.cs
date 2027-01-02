@@ -5,7 +5,7 @@ using Exercita.Domain.Models;
 namespace Exercita.Host.Worksheets;
 
 public sealed record WorksheetQuestion(Guid Id, int Subject, string? Content, string? ContentFormat,
-    string[]? Options, string[]? PicturePaths, Practice.Picture[]? Pictures = null);
+    string[]? Options, string[]? PicturePaths, Practice.Picture[]? Pictures = null, int? Grade = null);
 
 public sealed record WorksheetPreviewRequest(Guid TeacherId, Guid StudentId, int Subject, string Title,
     List<WorksheetQuestion> Questions);

@@ -32,17 +32,17 @@ Keep PostgreSQL, the private worksheet bucket and Studia homework images in the 
 
 ## Printed paper
 
-Re-practice uses portrait A4 with 25 mm at the top, 14 mm on each side and 12 mm at the bottom. Each question starts with 2 mm of padding. Another 5 mm separates consecutive questions on the same page. Questions retain their answer space without a divider. The title repeats above the body and page numbers appear in the footer.
+普通作业题单和错题重练使用同一套 A4 纵向版式。每页左上角显示“若愚智库”，右侧标明学科和卷种。普通题单读取门户传入的题库年级，重练读取题库可打印内容中的年级。只有全部题目属于同一有效年级时才显示该年级。混合年级或缺失年级时只显示学科和卷种。细线下方是标题及手写姓名、日期栏。长标题缩小换行，填写栏可上下排列。页脚显示题量和当前页码、总页数。重练卷另有整页拍照提示，发布时加印卷号和每页独立的二维码。已生成的预览沿用生成时的排版，已发布的试卷不重新排版。
 
-Stems and options use 10 pt Song type with a 1.65 line height. Chromium prefers SimSun (宋体). The Linux image includes Noto Serif CJK SC as the Song fallback. To match a Windows SimSun proof exactly, provide the licensed SimSun font to the renderer through the system font directory before startup. Font metrics can change line breaks. Ordinary worksheets retain their own fonts, margins and title block.
+左右各留 8 mm，顶部和底部分别为页眉和页脚保留 28 mm 和 12 mm。正文宽 194 mm，题号占 8 mm，题干与选项可用宽度为 186 mm。标题常规字号为 18 pt，题干和选项用 11.5 pt 宋体、1.76 倍行高，优先使用 Noto Serif SC 或 Noto Serif CJK SC，缺失时回退到宋体。每题上方留 2 mm，同页相邻题目之间再留 5 mm，不加分隔线。普通题单的非选择题保留 14 mm 答题区，重练按每题设定留白。
 
-Both worksheet modes measure each question at the A4 body width after loading fonts and decoding pictures. A question up to 260 mm tall stays together when possible. Taller questions can start in the remaining space and split across pages, including immediately below the ordinary worksheet title block. A manual page break before a re-practice question still takes precedence.
+加载字体和图片后，渲染器按正文宽度测量题块。高度不超过 257 mm 的题块尽量整题同页，超高题可以跨页。重练的手动分页优先。下述配图和选项排版规则适用于两种卷子。
 
 The renderer scans standalone figures in reading order, including a trailing block of image references on separate lines and the plain picture gallery. Two consecutive figures share a centered row when the shorter height is at least 80% of the taller height and both printed widths plus a 6 mm gap fit with 1 mm to spare. Keep a pair together across page breaks. Do not scale pictures to create a pair or move inline and option images. These decisions use only local layout measurements. Re-practice reserves the full configured answer space after all figure rows and choices, below the taller figure in the final pair. The end of the answer area determines the last page of the question.
 
-For re-practice, try the first unpaired figure at the right of the first line when it precedes all other figures. Reserve a 5 mm gap and at least 18 full-width characters for the text. Chromium checks the result with 1 mm reserved for print rounding. If the text overflows or the layout saves no height, center the figure below the stem. Additional standalone figures follow in order. Leave in-sentence references and option pictures in place. A complete grid of short choices can share the space to the left of a tall figure when it fits without changing columns. Keep the requested print width and answer space throughout.
+首张独立配图未与其他图片并排时，优先放在题干右侧，图文间隔 5 mm，文字至少容纳 18 个全角字符。如果文字溢出或排版未节省高度，图片移至题干下方居中。其他独立配图依次排列。句中和选项中的图片保留原位置。若短选项能保持列数并完整放在高图左侧，则与图片并排。保留指定的图片宽度和答题空间。
 
-After fonts and pictures load, Chromium measures the options for each re-practice question against the A4 body width. For four choices, try four columns, then two, then a single column. If all choices fit in one row, use the natural width of each label and its content, including inline math and pictures, and distribute the remaining space evenly between choices. Keep at least 5 mm between columns. When choices span multiple rows, align columns across rows. Preserve reading order and the requested picture sizes. Options with manual line breaks or display equations keep the single-column layout. The PDF preview and published paper share the same line breaks.
+选项按题干可用宽度测量，额外留出 1 mm 防止打印取整导致换行。四个选项依次尝试四列、两列、单列。单行时按标签、公式和图片的实际宽度均分剩余间隔，列间距至少 5 mm。多行时按列对齐，保留阅读顺序和图片尺寸。带手动换行或独立公式的选项保持单列。预览和发布使用相同的换行。
 
 The preview JPEG shows a 20 mm square guide 4 mm from the top and 14 mm from the right. The stored preview PDF stays clean. Publication stamps each page with a distinct QR code in the same square, including the quiet zone, and adds the paper number in the footer. Print at actual size when checking physical dimensions and verify photo recognition on paper after changing print settings.
 

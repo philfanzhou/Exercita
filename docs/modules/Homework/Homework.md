@@ -2,6 +2,8 @@
 
 A teacher may attach one question-bank worksheet to a normal assignment. The portal provides ordered question content. Exercita generates the A4 preview, persists the PDF and publishes that same object as an assignment attachment. The download requires the assignment's student ID and a published, active assignment. Replaying the same publication returns the existing homework ID.
 
+普通题单和错题重练共用[学生用卷版式](Repractice.md#printed-paper)。普通题单保留姓名、日期填写栏和题量，不加重练二维码或卷号。
+
 Exercita owns teacher assignments, student submissions and reviews. New assignments
 support `Normal` and `PeriodicCheckIn`, each assigned to exactly one student.
 Vocabulary learning is a continuous Daily activity owned by Student; legacy

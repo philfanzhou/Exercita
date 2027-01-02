@@ -156,10 +156,10 @@ public sealed partial class PracticeApi
             {
                 var q = catalog[c.Id];
                 Require(!string.IsNullOrWhiteSpace(q.Content) || q.PicturePaths.Length > 0, "题目内容不完整");
-                return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
+                return new { q.Grade, q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
                     spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
             }).ToArray();
-            var output = await renderer.RunAsync(new { practice = true, draft.Title, questions }, token);
+            var output = await renderer.RunAsync(new { practice = true, input.Subject, draft.Title, questions }, token);
             var rendered = JsonSerializer.Deserialize<Rendered>(output, JsonSerializerOptions.Web)!;
             Require(rendered.Count > 0 && rendered.Ranges.Length == ordered.Length, "试卷分页失败");
             var preview = New("preview", input.Subject);

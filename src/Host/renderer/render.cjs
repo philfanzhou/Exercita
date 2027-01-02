@@ -1,4 +1,5 @@
 const { chromium } = require('playwright-core')
+const paper = require('./paper.cjs')
 const katex = require('katex')
 const { Buffer } = require('node:buffer')
 
@@ -82,10 +83,10 @@ async function question(q, index) {
   if (q.contentFormat !== 'rich' || (!q.content && !options.length))
     for (let i = 0; i < images.length; i++) if (!cache.has(i)) gallery.push(await image(i))
   return (
-    (q.spaceMm == null ? '<section>' : '<section class="practice-question" style="break-before:' + (index && q.breakBefore ? 'page' : 'auto') + '">') +
+    (q.spaceMm == null ? '<section>' : '<section style="break-before:' + (index && q.breakBefore ? 'page' : 'auto') + '">') +
     '<div class="stem"><strong>' +
     (q.spaceMm == null ? index+1 : '<a style="color:inherit;text-decoration:none" href="https://worksheet.invalid/start/' + index + '">' + (index+1) + '</a>') +
-    '.</strong> ' +
+    '.</strong>' +
     stem +
     '</div>' +
     gallery.join('') +
@@ -99,11 +100,10 @@ async function question(q, index) {
 }
 
 // Run after images and fonts have settled. Measure at the A4 body width, not
-// the headless browser's viewport. Both layouts have 260 mm of usable height.
-function arrangeFigures(practice) {
+// the headless browser's viewport.
+function arrangeFigures({ contentWidth: width, bodyHeight, bodyWidth }) {
   const mm = 96 / 25.4
-  const width = practice ? 182 : 176
-  document.body.style.width = width + 'mm'
+  document.body.style.width = bodyWidth + 'mm'
 
   function collectFigures(stem) {
     // Only detach a trailing block on its own line. Inline images, option
@@ -113,6 +113,10 @@ function arrangeFigures(practice) {
     while (node?.nodeType === Node.TEXT_NODE && !node.data.trim()) node = node.previousSibling
     while (node?.nodeName === 'IMG') {
       const before = node.previousSibling
+      if (before === stem.firstChild) {
+        trailing.unshift(node)
+        break
+      }
       if (before?.nodeType !== Node.TEXT_NODE) break
       const first = before.previousSibling === stem.firstChild && !before.data.trim()
       if (!first && !/\n\s*$/.test(before.data)) break
@@ -123,7 +127,7 @@ function arrangeFigures(practice) {
     }
     if (!trailing.length) return
     const separator = trailing[0].previousSibling
-    separator.data = separator.data.trimEnd()
+    if (separator.nodeType === Node.TEXT_NODE) separator.data = separator.data.trimEnd()
     while (separator.nextSibling) separator.nextSibling.remove()
     stem.after(...trailing)
   }
@@ -175,8 +179,8 @@ function arrangeFigures(practice) {
     const stem = section.querySelector('.stem')
     if (stem.querySelector(':scope > img')) collectFigures(stem)
     pairFigures(section)
-    if (practice) wrapFirst(stem)
-    if (section.getBoundingClientRect().height > 260 * mm) section.style.breakInside = 'auto'
+    wrapFirst(stem)
+    if (section.getBoundingClientRect().height > bodyHeight * mm) section.style.breakInside = 'auto'
   }
   document.body.style.removeProperty('width')
 }
@@ -190,32 +194,8 @@ async function main() {
   if (input.action) return practice.run(input)
   const questions = []
   for (const [index, q] of input.questions.entries()) questions.push(await question(q, index))
-  const margins = input.practice ? '25mm 14mm 12mm' : '18mm 17mm 19mm'
-  const font = input.practice
-    ? '10pt/1.65 "SimSun","宋体","Noto Serif CJK SC","Cambria Math","Segoe UI Symbol",serif'
-    : '11.5pt/1.65 "Noto Sans CJK SC","Microsoft YaHei",sans-serif'
-  const html =
-    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
-    `@page{size:A4;margin:${margins}}*{box-sizing:border-box}body{margin:0;font:${font};color:#17242a}` +
-    'header{border-bottom:1.2pt solid #334d53;padding-bottom:4mm;margin-bottom:4mm}h1{font-size:20pt;margin:0 0 3mm;overflow-wrap:anywhere}small{font-size:10pt;color:#435357}' +
-    'section{padding:4mm 0 3mm;break-inside:avoid;border-bottom:.4pt solid #d6dcdd}strong{margin-right:2mm}.stem,li{white-space:pre-wrap;overflow-wrap:anywhere}img{height:auto;max-width:100%;max-height:230mm;vertical-align:middle;object-fit:contain}ul{list-style:none;padding:0 0 0 7mm;margin:2mm 0}li{margin:1mm 0}.work{height:14mm}math{font-family:math}' +
-    // At a page break the previous margin drops away, leaving 2 mm before the first question.
-    '.practice-question{padding:2mm 0 0;border:0;margin-bottom:5mm}' +
-    'section>img{display:block;margin:2mm 0;break-inside:avoid}.practice-question>img{margin-inline:auto}' +
-    '.figure-row{display:flex;align-items:center;justify-content:center;gap:6mm;margin:2mm 0;break-inside:avoid}.figure-row>img{flex:none}' +
-    '.stem.illustrated{display:flow-root;text-wrap:pretty}.stem.illustrated>img:first-child{float:right;margin-left:5mm}' +
-    '.practice-question ul.packed{display:grid;gap:1mm 5mm;align-items:center;grid-template-columns:repeat(var(--columns),minmax(max-content,1fr))}' +
-    '.practice-question ul.packed.single-row{grid-template-columns:repeat(var(--columns),max-content);justify-content:space-between}' +
-    '.practice-question ul.packed li{margin:0;break-inside:avoid}' +
-    // A zero-space question still needs a nonempty link rectangle for its PDF end marker.
-    '.answer-space{display:block;clear:both;min-height:1px}' +
-    '</style>' +
-    (input.practice ? '' :
-      '<header><h1>' + escape(input.title) +
-      '</h1><small>姓名 __________________　　日期 ______________　　共 ' +
-      questions.length + ' 题</small></header>') +
-    questions.join('') +
-    '</html>'
+  const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>${paper.styles}</style>` +
+    questions.join('') + '</html>'
   const browser = await chromium.launch({
     executablePath: process.env.WORKSHEET_CHROMIUM || undefined,
     headless: true,
@@ -224,18 +204,18 @@ async function main() {
     const page = await browser.newPage({ javaScriptEnabled: false })
     await page.route(/^https?:/, (route) => route.abort())
     await page.setContent(html)
-    await page.evaluate(require('./diagrams.cjs'), !!input.practice)
+    await page.evaluate(require('./diagrams.cjs'), paper.layout.contentWidth)
     await page.evaluate(async () => {
       await document.fonts.ready
       await Promise.all([...document.images].map((image) => image.decode()))
     })
-    await page.evaluate(() => {
+    await page.evaluate((width) => {
       // Measure at the A4 body width with 1 mm reserved for print rounding.
       // Max-content tracks include the label, inline math and requested image width.
-      for (const list of document.querySelectorAll('.practice-question ul')) {
+      for (const list of document.querySelectorAll('section ul')) {
         const count = list.children.length
         if (count < 2 || list.textContent.includes('\n') || list.querySelector('math[display="block"]')) continue
-        list.style.width = '181mm'
+        list.style.width = (width - 1) + 'mm'
         list.classList.add('packed')
         for (const columns of count > 2 ? [Math.min(count, 4), 2] : [2]) {
           list.style.setProperty('--columns', columns)
@@ -248,17 +228,13 @@ async function main() {
         }
         list.style.removeProperty('width')
       }
-    })
-    await page.evaluate(arrangeFigures, !!input.practice)
+    }, paper.layout.contentWidth)
+    await page.evaluate(arrangeFigures, paper.layout)
     const pdf = await page.pdf({
       format: 'A4',
       preferCSSPageSize: true,
       printBackground: true,
-      displayHeaderFooter: true,
-      headerTemplate: input.practice ?
-        '<div style="margin-left:14mm;width:150mm;height:15mm;display:flex;align-items:center;overflow:hidden;font:bold 16px/1.15 sans-serif;word-break:break-all">' + escape(input.title) + '</div>' : '<span></span>',
-      footerTemplate:
-        '<div style="width:100%;text-align:center;font:9px sans-serif;color:#667"> <span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+      ...paper.printTemplates(input, escape),
     })
     if (input.practice) await practice.preview(pdf, questions.length)
     else process.stdout.write(pdf)
