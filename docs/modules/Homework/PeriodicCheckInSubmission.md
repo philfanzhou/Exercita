@@ -51,5 +51,11 @@
 ## 写入行为
 
 - 当天首次提交新增一行 `homework_daily_submission`，并把作业状态从 `Pending` 更新为 `Submitted`。
-- 同一天再次提交覆盖该行的 `image_paths` 和 `submitted_at`（唯一索引 `homework_id, student_id, sub_date`），路径规则同样适用；本服务不删除被替换的图片。
+- Repeating the same ordered promoted paths for a submitted day returns the existing row and preserves its submission time.
+- A changed list or order replaces `image_paths` and updates `submitted_at` on the row identified by `homework_id, student_id, sub_date`. The same path checks apply. The service does not delete replaced files.
 - The [image migration](ImageStorage.md) replaces legacy staging references with permanent keys before the calendar serves them.
+
+Daily saves serialize per task and student. Only other days' current submitted
+images block reuse. Replacing today's list preserves matching receipts in the
+selected order. Unchanged content retains the original submission time.
+See [upload identity](ImageStorage.md#upload-identity).

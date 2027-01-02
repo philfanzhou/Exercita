@@ -232,6 +232,51 @@ public class HomeworkDomainServiceAdditionalTests
         detail.Comments.Should().Be("original comments");
     }
 
+    [Theory]
+    [InlineData(HomeworkStatus.Submitted, null)]
+    [InlineData(HomeworkStatus.Reviewed, " original ")]
+    public async Task SubmitHomeworkAsync_ReplayedPhotosPreserveSubmissionAsync(HomeworkStatus status, string? comments)
+    {
+        var id = Guid.NewGuid();
+        var path = $"uploads/homework/{id:D}/student-1/existing.jpg";
+        var original = DateTimeOffset.UtcNow.AddHours(-2);
+        var homework = new HomeworkModel { Id = id, StudentId = "student-1", Status = (int)status };
+        var detail = new HomeworkDetailModel
+        {
+            HomeworkId = id, ImagePaths = [path], SubmissionComments = "original", SubmittedAt = original
+        };
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync(homework);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(id)).ReturnsAsync(detail);
+
+        (await _service.SubmitHomeworkAsync(id, "student-1", [path], comments)).Should().BeTrue();
+
+        detail.SubmittedAt.Should().Be(original);
+        detail.SubmissionComments.Should().Be("original");
+        _mockDetailRepo.Verify(x => x.UpdateAsync(It.IsAny<HomeworkDetailModel>()), Times.Never);
+        _mockLogRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkProcessLogModel>()), Times.Never);
+        _mockHomeworkRepo.Verify(x => x.UpdateAsync(It.IsAny<HomeworkModel>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SubmitHomeworkAsync_ExistingPhotoWithNewCommentUpdatesSubmissionAsync()
+    {
+        var id = Guid.NewGuid();
+        var path = $"uploads/homework/{id:D}/student-1/existing.jpg";
+        var homework = new HomeworkModel { Id = id, StudentId = "student-1", Status = (int)HomeworkStatus.Submitted };
+        var detail = new HomeworkDetailModel
+        {
+            HomeworkId = id, ImagePaths = [path], SubmissionComments = "original", SubmittedAt = DateTimeOffset.UtcNow
+        };
+        _mockHomeworkRepo.Setup(x => x.GetByIdAsync(id)).ReturnsAsync(homework);
+        _mockDetailRepo.Setup(x => x.GetByHomeworkIdAsync(id)).ReturnsAsync(detail);
+
+        await _service.SubmitHomeworkAsync(id, "student-1", [path], " corrected ");
+
+        detail.ImagePaths.Should().Equal(path);
+        detail.SubmissionComments.Should().Be("corrected");
+        _mockLogRepo.Verify(x => x.AddAsync(It.IsAny<HomeworkProcessLogModel>()), Times.Once);
+    }
+
     [Fact]
     public async Task SubmitHomeworkAsync_SubmittedHomework_AppendsImagesAndPreservesStatus()
     {

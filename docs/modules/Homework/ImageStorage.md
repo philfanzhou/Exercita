@@ -51,3 +51,21 @@ the corresponding batch blocked. Reuse part IDs for retries. Direct practice
 saves wait for published bytes before recognition. Legacy permanent paths
 and staging receipts retain their existing reader. Drain pending copies and
 submission work before rollback. See [review dispatch](../review-signals.md).
+
+## Upload identity
+
+The gateway stages an original once per part. Exercita computes SHA-256 before
+orientation and records it in homework_upload_digest. The additive table is
+created by DatabaseInitializer. It does not rewrite existing submissions. A
+promoted receipt retains its digest after temporary orientation files expire.
+Only paths on authorized business records participate in duplicate checks.
+A legacy path with no digest matches only itself.
+
+Normal submissions append new photos. A fresh receipt with a repeated digest
+is rejected before any changes. An unchanged receipt replay is idempotent.
+One teacher attachment list cannot contain the same uploaded file twice.
+Re-practice uses the input digest per paper and serves the published file with
+its own content digest. Different assignments are independent.
+Normal and daily submissions return HTTP 409 HOMEWORK_DUPLICATE_PHOTO with
+one-based positions and optional usedOn for a prior check-in. Remove repeats
+and submit again. A conflict saves none of the batch.

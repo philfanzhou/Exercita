@@ -93,6 +93,7 @@ public partial class HomeworkDomainService
             throw new HomeworkValidationException("HOMEWORK_INVALID_TITLE", $"Title must contain 1 to {MaxTitleLength} characters");
         var instructions = update.AssignmentInstructions == null ? null : NormalizeInstructions(update.AssignmentInstructions);
         var attachments = update.Attachments == null ? null : ValidateAttachments(homework, update.Attachments);
+        if (attachments != null) await CheckAttachmentsAsync(attachments, cancellationToken);
         var changesWindow = (update.PeriodDays.HasValue && update.PeriodDays != homework.PeriodDays)
             || (update.StartDate.HasValue && update.StartDate != homework.StartDate);
         if (changesWindow)

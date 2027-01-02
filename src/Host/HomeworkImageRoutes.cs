@@ -32,7 +32,7 @@ internal static class HomeworkImageRoutes
             }
         });
         var normalize = app.Configuration.GetValue<bool>("Orientation:Enabled");
-        group.MapPost("/stage-image", async (HttpRequest request, HomeworkImages images, CancellationToken ct) =>
+        group.MapPost("/stage-image", async (HttpRequest request, HomeworkImages images, HomeworkDbContext db, CancellationToken ct) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest();
             var file = (await request.ReadFormAsync(ct)).Files.GetFile("file");
@@ -42,19 +42,24 @@ internal static class HomeworkImageRoutes
             if (mime != "image/jpg" && (normalize ? !ImageProcessing.InputFormats.Supports(mime) :
                 mime is not ("image/jpeg" or "image/png" or "image/webp")))
                 return Results.BadRequest();
+            await using var original = file.OpenReadStream();
+            var digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(original, ct));
             var path = await images.StageAsync(file, ct);
+            var part = Guid.ParseExact(path.Split('/')[2], "N");
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO homework_upload_digest(part_id,upload_sha256) VALUES ({part},{digest})", ct);
             return Results.Ok(new { success = true, data = new { success = true, stagingPath = path } });
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(31 * 1024 * 1024));
-        group.MapPost("/homework-images/promote", (Batch batch, HomeworkImages images, CancellationToken ct) =>
-            PromoteAsync(batch, images, false, ct));
-        group.MapPost("/homework-assignment-images/promote", (Batch batch, HomeworkImages images, CancellationToken ct) =>
-            PromoteAsync(batch, images, true, ct));
+        group.MapPost("/homework-images/promote", (Batch batch, HomeworkImages images, HomeworkDbContext db, CancellationToken ct) =>
+            PromoteAsync(batch, images, db, false, ct));
+        group.MapPost("/homework-assignment-images/promote", (Batch batch, HomeworkImages images, HomeworkDbContext db, CancellationToken ct) =>
+            PromoteAsync(batch, images, db, true, ct));
         group.MapGet("/homework-image-content", (string objectPath, string? size, HomeworkImages images,
             HttpContext http, CancellationToken ct) => images.ReadAsync(objectPath, size, http, ct));
         group.MapPost("/homework-images/delete", CompensateAsync);
     }
 
-    private static async Task<IResult> PromoteAsync(Batch batch, HomeworkImages images, bool assignment, CancellationToken ct)
+    private static async Task<IResult> PromoteAsync(Batch batch, HomeworkImages images, HomeworkDbContext db, bool assignment, CancellationToken ct)
     {
         if (batch.HomeworkId == Guid.Empty || batch.StudentId == Guid.Empty ||
             batch.PartIds is not { Length: > 0 and <= MaxParts } ||
@@ -62,6 +67,9 @@ internal static class HomeworkImageRoutes
             return Results.BadRequest();
         var parts = batch.PartIds.Select(x => Guid.ParseExact(x, "N")).Distinct().ToArray();
         var paths = await images.PromoteAsync(batch.HomeworkId, batch.StudentId.ToString(), parts, assignment, ct, defer: true);
+        if (paths != null)
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE homework_upload_digest SET promoted=true WHERE part_id=ANY({parts}) AND NOT promoted", ct);
         return paths == null ? Results.BadRequest(new { success = false, message = "Missing staged image" })
             : Results.Ok(new { success = true, data = new { success = true, imagePaths = paths } });
     }

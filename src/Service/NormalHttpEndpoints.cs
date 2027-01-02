@@ -300,6 +300,10 @@ public static class NormalHttpEndpoints
 
             return HomeworkHttpResponse.Ok();
         }
+        catch (DuplicatePhotoException ex)
+        {
+            return Results.Conflict(new { success = false, ex.ErrorCode, ex.Message, ex.Positions, ex.UsedOn });
+        }
         catch (HomeworkValidationException ex)
         {
             return MapDomainError(ex);

@@ -39,7 +39,7 @@ public partial class HomeworkDomainService
         ILogger<HomeworkDomainService> logger,
         IHomeworkAnnotationRepository? annotationRepository,
         IHomeworkAttachmentRepository? attachmentRepository = null,
-        IHomeworkImageCleaner? imageCleaner = null)
+        IHomeworkImageCleaner? imageCleaner = null, IUploadDigests? uploads = null)
     {
         _homework = homeworkRepository;
         _details = homeworkDetailRepository;
@@ -50,6 +50,7 @@ public partial class HomeworkDomainService
         _annotationRepository = annotationRepository;
         _attachmentRepository = attachmentRepository;
         _imageCleaner = imageCleaner;
+        _uploads = uploads;
     }
 
     public async Task<(HomeworkModel homework, HomeworkDetailModel detail)> CreateHomeworkAsync(
@@ -65,6 +66,7 @@ public partial class HomeworkDomainService
 
         if (homework.Id == Guid.Empty) homework.Id = Guid.NewGuid();
         var normalizedAttachments = ValidateAttachments(homework, attachments);
+        await CheckAttachmentsAsync(normalizedAttachments, cancellationToken);
         homework.CreatedAt = DateTimeOffset.UtcNow;
         homework.Status = (int)HomeworkStatus.Pending;
 
@@ -140,6 +142,14 @@ public partial class HomeworkDomainService
         var detail = await _details.GetByHomeworkIdAsync(homeworkId, cancellationToken);
         if (detail == null)
             throw DetailNotFoundError();
+
+        if (normalizedPaths.Count > 0)
+            await CheckPhotosAsync(normalizedPaths, detail.ImagePaths, null, cancellationToken);
+        var unchangedComments = string.IsNullOrWhiteSpace(comments) || comments.Trim() == detail.SubmissionComments;
+        if (homework.Status != (int)HomeworkStatus.Pending && detail.SubmittedAt.HasValue &&
+            normalizedPaths.Count > 0 && unchangedComments &&
+            normalizedPaths.All(path => detail.ImagePaths.Contains(path, StringComparer.OrdinalIgnoreCase)))
+            return true;
 
         var mergedPaths = detail.ImagePaths
             .Concat(normalizedPaths)

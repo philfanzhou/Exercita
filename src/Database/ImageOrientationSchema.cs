@@ -3,6 +3,10 @@ namespace Exercita.Database;
 internal static class ImageOrientationSchema
 {
     internal const string Sql = """
+        CREATE TABLE IF NOT EXISTS homework_upload_digest(
+            part_id uuid PRIMARY KEY, upload_sha256 text NOT NULL CHECK (length(upload_sha256)=64),
+            staged_at timestamptz NOT NULL DEFAULT now(), promoted boolean NOT NULL DEFAULT false);
+        CREATE INDEX IF NOT EXISTS homework_upload_pending ON homework_upload_digest(staged_at) WHERE NOT promoted;
         CREATE TABLE IF NOT EXISTS image(
             image_id uuid PRIMARY KEY, current_file_id uuid NOT NULL, revision bigint NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS image_file(

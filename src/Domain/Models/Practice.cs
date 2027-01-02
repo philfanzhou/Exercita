@@ -84,7 +84,7 @@ public static class Practice
     {
         public Result? Result { get; set; }
     }
-    public record Photo(Guid Part, string Digest);
+    public record Photo(Guid Part, string Digest, string? UploadDigest = null);
     public sealed class Paper
     {
         public Guid Id { get; init; }

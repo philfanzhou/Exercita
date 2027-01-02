@@ -64,6 +64,7 @@ public partial class HomeworkDomainService
         };
 
         var normalizedAttachments = ValidateAttachments(homework, attachments);
+        await CheckAttachmentsAsync(normalizedAttachments, cancellationToken);
         await _homework.AddAsync(homework, cancellationToken);
         if (normalizedAttachments.Count > 0)
             await AttachmentRepository.ReplaceAsync(homework, normalizedAttachments, cancellationToken);
@@ -180,9 +181,20 @@ public partial class HomeworkDomainService
         await _unitOfWork.LockDailySubmissionAsync(homeworkId, studentId, subDate, cancellationToken);
         var existing = await _dailySubmissions.GetAsync(homeworkId, studentId, subDate, cancellationToken);
 
+        var days = await _dailySubmissions.GetByHomeworkAndStudentAsync(homeworkId, studentId, cancellationToken);
+        imagePaths = await CheckPhotosAsync(imagePaths, existing?.ImagePaths ?? [],
+            days.Where(day => day.SubDate != subDate && day.Status == SubmissionStatusConstants.Submitted).ToList(),
+            cancellationToken);
         if (existing != null)
         {
-            // Idempotent upsert: overwrite image_paths and update timestamp
+            if (existing.Status == SubmissionStatusConstants.Submitted &&
+                existing.ImagePaths.SequenceEqual(imagePaths, StringComparer.OrdinalIgnoreCase))
+            {
+                // Complete the lock transaction without writing a new submission.
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                return existing;
+            }
+
             existing.ImagePaths = imagePaths;
             existing.SubmittedAt = DateTimeOffset.UtcNow;
             existing.Status = SubmissionStatusConstants.Submitted;
