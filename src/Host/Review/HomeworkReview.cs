@@ -57,7 +57,7 @@ public sealed partial class HomeworkReview(HomeworkDbContext db, HomeworkDomainS
 
     private async Task<Rendered> RenderAsync(object request, CancellationToken ct)
     {
-        var bytes = await renderer.RunAsync(request, ct);
+        var bytes = await renderer.RunAsync(request, ct, quick: true);
         var result = JsonSerializer.Deserialize<Rendered>(bytes, JsonSerializerOptions.Web)!;
         if (result.Error != null) throw new ReviewConflict(result.Error);
         return result;

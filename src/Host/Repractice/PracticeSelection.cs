@@ -10,9 +10,14 @@ namespace Exercita.Host.Repractice;
 public sealed partial class PracticeApi
 {
     private sealed record Dispute(Guid Task, string Target);
-    private sealed record Preview(string Fingerprint, Guid[] Questions, Region[] Ranges, int Count, string Digest, string Creator);
+    private sealed record Preview(string Fingerprint, Guid[] Questions, Region[] Ranges, int Count, string Digest, string Creator,
+        string? Renderer = null);
+    private sealed record Plan(string Fingerprint, int Version, object Request);
     private sealed record Rendered(byte[] Pdf, Region[] Ranges, int Count);
     private PracticeDocument? pendingLayout;
+    /// <summary>A layout nobody has made yet. It runs after the transaction, which then resumes with <see cref="finished"/>.</summary>
+    private Plan? plan;
+    private (string Fingerprint, Rendered Layout)? finished;
 
     private PracticeDocument New(string kind, int subject)
     {
@@ -148,25 +153,36 @@ public sealed partial class PracticeApi
         var edits = providers.LayoutEnabled
             ? chosen.Select(c => c.LayoutChange(catalog[c.Id])).OfType<LayoutEdit>().ToArray()
             : [];
-        var fingerprint = Digest(JsonSerializer.SerializeToUtf8Bytes(new { doc.Id, doc.Version, draft.Title, edits,
+        // Only what is printed counts. Saving the same content again keeps the preview that is already there.
+        var fingerprint = Digest(JsonSerializer.SerializeToUtf8Bytes(new { doc.Id, draft.Title, edits,
             items = chosen.Select(c => new { c, catalog[c.Id].UpdatedAt, catalog[c.Id].LayoutRevision }) }));
         if (op == "preview")
         {
-            var questions = chosen.Select(c =>
+            plan = null;
+            if (await ReusablePreviewAsync(input.Subject, fingerprint) is { } existing) return existing;
+            if (finished?.Fingerprint != fingerprint)
             {
-                var q = catalog[c.Id];
-                Require(!string.IsNullOrWhiteSpace(q.Content) || q.PicturePaths.Length > 0, "题目内容不完整");
-                return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
-                    spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
-            }).ToArray();
-            var output = await renderer.RunAsync(new { practice = true, draft.Title, questions }, token);
-            var rendered = JsonSerializer.Deserialize<Rendered>(output, JsonSerializerOptions.Web)!;
+                // The list version was just checked, so only a changed catalog entry can lead here twice.
+                Require(finished == null, "题目或设置已变化，请重新预览");
+                var questions = chosen.Select(c =>
+                {
+                    var q = catalog[c.Id];
+                    Require(!string.IsNullOrWhiteSpace(q.Content) || q.PicturePaths.Length > 0, "题目内容不完整");
+                    return new { q.Content, q.ContentFormat, q.Options, q.PicturePaths, pictures = c.ForPrint(q.Pictures),
+                        spaceMm = c.SpaceMm ?? q.AnswerSpaceMm, c.BreakBefore };
+                }).ToArray();
+                plan = new(fingerprint, doc.Version, new { practice = true, draft.Title, questions });
+                return Ok(new { });
+            }
+            var rendered = finished.Value.Layout;
             Require(rendered.Count > 0 && rendered.Ranges.Length == ordered.Length, "试卷分页失败");
             var preview = New("preview", input.Subject);
             preview.Due = DateTimeOffset.UtcNow.AddHours(24);
-            preview.Write(new Preview(fingerprint, ordered, rendered.Ranges, rendered.Count, Digest(rendered.Pdf), scope.Actor));
+            var snap = new Preview(fingerprint, ordered, rendered.Ranges, rendered.Count, Digest(rendered.Pdf), scope.Actor,
+                renderer.Revision);
+            preview.Write(snap);
             await Files.PutAsync(PreviewKey(preview.Id), rendered.Pdf, token);
-            return Ok(new { preview.Id, rendered.Count });
+            return PreviewResult(preview.Id, snap);
         }
 
         var pending = await Visible.SingleOrDefaultAsync(d => d.Kind == "preview" && d.State == "" && d.Id == input.Id &&
@@ -183,7 +199,7 @@ public sealed partial class PracticeApi
         Require(Digest(bytes) == snapshot.Digest, "试卷预览已失效");
         var links = Enumerable.Range(1, snapshot.Count).Select(_ => Convert.ToHexString(RandomNumberGenerator.GetBytes(24))).ToArray();
         var pdf = await renderer.RunAsync(new { action = "stamp", pdf = bytes, urls = links.Select(providers.Link),
-            number = "R-" + pending.Id.ToString("N")[..12].ToUpperInvariant() }, token);
+            number = "R-" + pending.Id.ToString("N")[..12].ToUpperInvariant() }, token, quick: true);
         var paper = new Paper
         {
             Id = pending.Id, Creator = scope.Actor, Owner = scope.Owner, Subject = input.Subject, StudentId = scope.StudentId,
@@ -213,5 +229,26 @@ public sealed partial class PracticeApi
         doc.Write(draft);
         return Ok(new { paper.Id });
     }
+    /// <summary>The unexpired preview this person already has of exactly this content, if any.</summary>
+    private async Task<IResult?> ReusablePreviewAsync(int subject, string fingerprint)
+    {
+        // Leave clear of the expiry, where the worker may already be removing the file.
+        var soon = DateTimeOffset.UtcNow.AddMinutes(5);
+        var recent = await Visible.Where(d => d.Kind == "preview" && d.State == "" && d.Owner == scope.Owner &&
+            d.Subject == subject && d.Due > soon).OrderByDescending(d => d.Due).Take(50).ToListAsync(token);
+        foreach (var doc in recent)
+        {
+            var snap = doc.Read<Preview>();
+            if (snap.Fingerprint != fingerprint || snap.Creator != scope.Actor || snap.Renderer != renderer.Revision) continue;
+            if (!await Files.ExistsAsync(PreviewKey(doc.Id), token)) continue;
+            doc.Due = DateTimeOffset.UtcNow.AddHours(24);
+            return PreviewResult(doc.Id, snap);
+        }
+        return null;
+    }
+
+    private static IResult PreviewResult(Guid id, Preview snap) => Ok(new { id, snap.Count,
+        questions = snap.Questions.Zip(snap.Ranges, (question, pages) => new { id = question, pages.Start, pages.End }) });
+
     private static string PreviewKey(Guid id) => $"repractice/previews/{id:N}.pdf";
 }

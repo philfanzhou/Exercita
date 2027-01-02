@@ -49,6 +49,8 @@ public static class WorksheetEndpoints
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(PreviewExpiryDays) };
         byte[] bytes;
         try { bytes = await renderer.RenderAsync(request with { Questions = questions, Title = sheet.Title }, ct); }
+        catch (RendererBusyException)
+        { return Results.Json(new { success = false, message = "正在排版的题单较多，请稍等片刻再试。" }, statusCode: 429); }
         catch (Exception e) when (!ct.IsCancellationRequested && e is InvalidDataException or OperationCanceledException or IOException)
         { return Results.Json(new { success = false, message = "题单生成失败，请检查题图和公式后重试。" }, statusCode: 422); }
         // Persist the cleanup reservation before uploading, including for a failed or interrupted PUT.

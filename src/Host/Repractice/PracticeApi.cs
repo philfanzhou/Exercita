@@ -47,6 +47,7 @@ public static class PracticeRoutes
     public static void AddPractice(this WebApplicationBuilder builder)
     {
         builder.Services.AddMemoryCache();
+        builder.Services.AddSingleton<PracticePreviews>();
         builder.Services.AddScoped<PracticeProviders>();
         builder.Services.AddScoped<PracticeApi>();
         builder.Services.AddHostedService<PracticeWorker>();
@@ -78,6 +79,11 @@ public static class PracticeRoutes
             }
             catch (PracticeConflict e) { return Results.Conflict(new { message = e.Message }); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "内容已变更，请刷新后重试" }); }
+            catch (RendererBusyException)
+            {
+                http.Response.Headers.RetryAfter = "5";
+                return Results.Json(new { message = "正在排版的试卷较多，请稍等片刻再试" }, statusCode: 429);
+            }
             catch (ImageProcessing.PendingImageException) { return Results.StatusCode(503); }
             catch (InvalidDataException) when (op == "upload") { return Results.BadRequest(); }
             catch (JsonException) { return Results.BadRequest(); }
@@ -96,6 +102,7 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
 {
     /// <summary>Largest practice photo forwarded to a client, matching the upload size limit.</summary>
     public const int MaxPhotoBytes = 15 * 1024 * 1024;
+    private PracticePreviews Previews => services.GetRequiredService<PracticePreviews>();
     private WorksheetFiles Files => services.GetRequiredService<WorksheetFiles>();
     private Scope scope = null!;
     private Input Body => scope.Body;
@@ -143,6 +150,8 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
         token = ct;
         http = httpContext;
         pendingLayout = null;
+        plan = null;
+        finished = null;
         prefetchedSources = null;
         prefetchedCatalog = null;
         prefetchedCancelSources = null;
@@ -198,37 +207,55 @@ public sealed partial class PracticeApi(HomeworkDbContext db, PracticeProviders 
             var ready = await Files.ReadAsync(key,ct);
             if (ready.Length is <= 0 or > MaxPhotoBytes) return Results.BadRequest();
             preparedPhoto = (part,ready);
-            prefetchedScan = await renderer.RunAsync(new { action = "scan", photo = ready },ct);
+            prefetchedScan = await renderer.RunAsync(new { action = "scan", photo = ready },ct,quick:true);
         }
         else if (op == "upload" && Body.Photo is { Length: > 3 and <= 10485760 } photo &&
             photo[0] == 255 && photo[1] == 216)
         {
-            prefetchedScan = await renderer.RunAsync(new { action = "scan", photo }, ct);
+            prefetchedScan = await renderer.RunAsync(new { action = "scan", photo }, ct, quick: true);
         }
 
+        var result = await CommitAsync(op, ct);
+        if (plan is { } work)
+        {
+            // Laid out between two short transactions: neither a database connection nor the learner's lock
+            // is held while Chromium runs. The second one checks the list version again.
+            db.ChangeTracker.Clear();
+            var output = await Previews.LayoutAsync($"{scope.StudentId}|{scope.Owner}|{Body.Subject}",
+                work.Fingerprint, work.Version, work.Request, ct);
+            finished = (work.Fingerprint, JsonSerializer.Deserialize<Rendered>(output, JsonSerializerOptions.Web)!);
+            result = await CommitAsync(op, ct);
+        }
+        if (pendingLayout != null) await DeliverLayoutAsync(ct);
+        return result;
+    }
+
+    private async Task<IResult> CommitAsync(string op, CancellationToken ct)
+    {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({scope.StudentId},0))", ct);
         var result = await ExecuteCoreAsync(op);
         if (result is IStatusCodeHttpResult { StatusCode: >= 400 }) return result;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        if (pendingLayout != null)
-        {
-            try
-            {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                await providers.SaveLayoutAsync(pendingLayout.Read<LayoutEdit[]>(), timeout.Token);
-                db.Remove(pendingLayout);
-                await db.SaveChangesAsync(timeout.Token);
-            }
-            catch (Exception ex)
-            {
-                services.GetService<ILogger<PracticeApi>>()?.LogWarning(
-                    "Published layout queued for retry ({Category})", ex.GetType().Name);
-            }
-        }
         return result;
+    }
+
+    private async Task DeliverLayoutAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            await providers.SaveLayoutAsync(pendingLayout!.Read<LayoutEdit[]>(), timeout.Token);
+            db.Remove(pendingLayout);
+            await db.SaveChangesAsync(timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            services.GetService<ILogger<PracticeApi>>()?.LogWarning(
+                "Published layout queued for retry ({Category})", ex.GetType().Name);
+        }
     }
 
     private object Summary(PracticeDocument doc, Paper p) => new

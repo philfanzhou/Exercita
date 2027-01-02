@@ -117,7 +117,7 @@ public sealed class PracticeProviders(IHttpClientFactory clients, IConfiguration
         var result = new Dictionary<int,string>();
         foreach (var pages in requested.Distinct().Chunk(6))
         {
-            var data = await renderer.RunAsync(new { action = "pages", pdf, pages, preview }, ct);
+            var data = await renderer.RunAsync(new { action = "pages", pdf, pages, preview }, ct, quick: true);
             var images = JsonSerializer.Deserialize<string[]>(data)!;
             for (int i = 0; i < pages.Length; i++) result.Add(pages[i], images[i]);
         }
